@@ -8,7 +8,7 @@ coreKtx = "1.15.0"
 lifecycleRuntimeKtx = "2.8.7"
 activityCompose = "1.10.0"
 composeBom = "2025.02.00"
-hiddenApiBypass = "6.2"
+hiddenApiBypass = "6.1"
 junit = "4.13.2"
 
 [libraries]
