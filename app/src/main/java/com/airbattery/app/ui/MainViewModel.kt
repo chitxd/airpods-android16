@@ -6,6 +6,7 @@ import com.airbattery.app.AirBatteryApplication
 import com.airbattery.app.bluetooth.aap.AapAncMode
 import com.airbattery.app.model.AirPodsUiState
 import com.airbattery.app.model.EarDetectionMode
+import com.airbattery.app.model.EarDetectionSpeed
 import com.airbattery.app.model.FinderChannel
 import com.airbattery.app.model.ModelFilterMode
 import com.airbattery.app.model.RingingSinglePressAction
@@ -76,6 +77,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEarDetectionMode(mode: EarDetectionMode) {
         repository.updateFeatures { it.copy(earDetectionMode = mode) }
+    }
+
+    fun setEarDetectionSpeed(speed: EarDetectionSpeed) {
+        repository.updateFeatures { it.copy(earDetectionSpeed = speed) }
+    }
+
+    fun setAutoTryAapL2cap(enabled: Boolean) {
+        repository.updateFeatures { it.copy(autoTryAapL2cap = enabled) }
+        if (enabled) {
+            repository.reconnectAap()
+        }
     }
 
     fun setAnnounceNotificationsEnabled(enabled: Boolean) {

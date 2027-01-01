@@ -40,6 +40,9 @@ class MainActivity : ComponentActivity() {
                     onOpenAppSettings = ::openAppSettings,
                     onOpenBluetoothSettings = ::openBluetoothSettings,
                     onOpenLocationSettings = ::openLocationSettings,
+                    onOpenSoundSettings = ::openSoundSettings,
+                    onOpenBatteryOptimizationSettings = ::openBatteryOptimizationSettings,
+                    onOpenDeveloperSettings = ::openDeveloperSettings,
                     onRefresh = viewModel::refresh,
                     onSelectDevice = viewModel::selectPairedDevice,
                     onToggleService = { enabled ->
@@ -51,6 +54,8 @@ class MainActivity : ComponentActivity() {
                     onLidPopupToggle = viewModel::setLidPopupEnabled,
                     onShowPopupPreview = viewModel::showPopupPreview,
                     onEarDetectionModeChange = viewModel::setEarDetectionMode,
+                    onEarDetectionSpeedChange = viewModel::setEarDetectionSpeed,
+                    onAutoTryAapToggle = viewModel::setAutoTryAapL2cap,
                     onAnnounceNotificationsToggle = viewModel::setAnnounceNotificationsEnabled,
                     onAnnounceOnlyInEarToggle = viewModel::setAnnounceOnlyWhenInEar,
                     onSpeakTest = viewModel::speakTestAnnouncement,
@@ -143,6 +148,30 @@ class MainActivity : ComponentActivity() {
     private fun openLocationSettings() {
         runCatching {
             startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
+    }
+
+    private fun openSoundSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            true
+        }.getOrDefault(false)
+        if (!opened) openAppSettings()
+    }
+
+    private fun openDeveloperSettings() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            runCatching { startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
         }
     }
 }

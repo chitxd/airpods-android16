@@ -20,6 +20,7 @@ class EarDetectionController(context: Context) {
         status: AirPodsStatus,
         mode: EarDetectionMode,
         isCallActive: Boolean,
+        debounceMs: Long = 350L,
         nowMs: Long = status.timestampMs
     ): EarMediaAction {
         val manager = audioManager ?: return EarMediaAction.NONE
@@ -29,7 +30,8 @@ class EarDetectionController(context: Context) {
             mode = mode,
             isMusicActive = manager.isMusicActive,
             isCallActive = isCallActive,
-            nowMs = nowMs
+            nowMs = nowMs,
+            debounceMs = debounceMs
         )
 
         when (action) {

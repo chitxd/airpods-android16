@@ -94,6 +94,7 @@ import com.airbattery.app.model.AirPodsUiState
 import com.airbattery.app.model.BatterySource
 import com.airbattery.app.model.CallStateKind
 import com.airbattery.app.model.EarDetectionMode
+import com.airbattery.app.model.EarDetectionSpeed
 import com.airbattery.app.model.FinderChannel
 import com.airbattery.app.model.ModelFilterMode
 import com.airbattery.app.model.PairedBluetoothDevice
@@ -121,12 +122,17 @@ fun AirPodsScreen(
     onOpenAppSettings: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenLocationSettings: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
     onRefresh: () -> Unit,
     onSelectDevice: (String?) -> Unit,
     onToggleService: (Boolean) -> Unit,
     onLidPopupToggle: (Boolean) -> Unit,
     onShowPopupPreview: () -> Unit,
     onEarDetectionModeChange: (EarDetectionMode) -> Unit,
+    onEarDetectionSpeedChange: (EarDetectionSpeed) -> Unit,
+    onAutoTryAapToggle: (Boolean) -> Unit,
     onAnnounceNotificationsToggle: (Boolean) -> Unit,
     onAnnounceOnlyInEarToggle: (Boolean) -> Unit,
     onSpeakTest: () -> Unit,
@@ -210,7 +216,8 @@ fun AirPodsScreen(
                 onClearCache = onClearCache,
                 onSetAncMode = onSetAncMode,
                 onReconnectAap = onReconnectAap,
-                onStrict07FilterToggle = onStrict07FilterToggle
+                onStrict07FilterToggle = onStrict07FilterToggle,
+                onAutoTryAapToggle = onAutoTryAapToggle
             )
 
             AppTab.FEATURES -> FeaturesTabContent(
@@ -219,10 +226,15 @@ fun AirPodsScreen(
                 onRequestBluetoothPermissions = onRequestBluetoothPermissions,
                 onOpenOverlaySettings = onOpenOverlaySettings,
                 onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onOpenSoundSettings = onOpenSoundSettings,
+                onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                onOpenDeveloperSettings = onOpenDeveloperSettings,
                 onToggleService = onToggleService,
                 onLidPopupToggle = onLidPopupToggle,
                 onShowPopupPreview = onShowPopupPreview,
                 onEarDetectionModeChange = onEarDetectionModeChange,
+                onEarDetectionSpeedChange = onEarDetectionSpeedChange,
                 onAnnounceNotificationsToggle = onAnnounceNotificationsToggle,
                 onAnnounceOnlyInEarToggle = onAnnounceOnlyInEarToggle,
                 onSpeakTest = onSpeakTest
@@ -282,7 +294,8 @@ private fun BatteryTabContent(
     onClearCache: () -> Unit,
     onSetAncMode: (AapAncMode) -> Unit,
     onReconnectAap: () -> Unit,
-    onStrict07FilterToggle: (Boolean) -> Unit
+    onStrict07FilterToggle: (Boolean) -> Unit,
+    onAutoTryAapToggle: (Boolean) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -366,7 +379,8 @@ private fun BatteryTabContent(
                 onToggleExpanded = onToggleDiagnostics,
                 onClearCache = onClearCache,
                 onReconnectAap = onReconnectAap,
-                onStrict07FilterToggle = onStrict07FilterToggle
+                onStrict07FilterToggle = onStrict07FilterToggle,
+                onAutoTryAapToggle = onAutoTryAapToggle
             )
         }
 
@@ -381,10 +395,15 @@ private fun FeaturesTabContent(
     onRequestBluetoothPermissions: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
     onToggleService: (Boolean) -> Unit,
     onLidPopupToggle: (Boolean) -> Unit,
     onShowPopupPreview: () -> Unit,
     onEarDetectionModeChange: (EarDetectionMode) -> Unit,
+    onEarDetectionSpeedChange: (EarDetectionSpeed) -> Unit,
     onAnnounceNotificationsToggle: (Boolean) -> Unit,
     onAnnounceOnlyInEarToggle: (Boolean) -> Unit,
     onSpeakTest: () -> Unit
@@ -461,11 +480,86 @@ private fun FeaturesTabContent(
                             label = { Text("Tháo 2 tai") }
                         )
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tốc độ phản hồi tháo / đeo tai:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EarDetectionSpeed.entries.forEach { speed ->
+                            FilterChip(
+                                selected = features.earDetectionSpeed == speed,
+                                onClick = { onEarDetectionSpeedChange(speed) },
+                                label = { Text(speed.label) }
+                            )
+                        }
+                    }
                     Text(
                         text = "Tự động bỏ qua khi đang gọi điện để không làm gián đoạn cuộc gọi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // 2b. HyperOS / Android 16 Audio & Background Latency Optimizer
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.GraphicEq,
+                title = "Giảm độ trễ âm thanh & nền (HyperOS)",
+                subtitle = "Phím tắt chỉnh nhanh các thiết lập giúp giảm trễ tiếng khi xem video/chơi game và nhận gói pin BLE tức thì."
+            ) {
+                StatusPill(
+                    text = if (uiState.isBatteryOptimizationIgnored) "Pin nền: Không hạn chế (Nhanh)"
+                    else "Pin nền: Đang bị hạn chế",
+                    active = uiState.isBatteryOptimizationIgnored
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "• Vào Bluetooth → mũi tên cạnh AirPods → thử bật/tắt AAC để chọn codec ít trễ nhất.\n" +
+                        "• Vào Âm thanh → tắt Dolby Atmos / Mi Sound / EQ (giảm thêm 40–80 ms).\n" +
+                        "• Tắt giới hạn pin nền & khóa app ở đa nhiệm để không bị HyperOS ngủ đông.\n" +
+                        "• Giới hạn phần cứng AirPods trên Android (AAC/SBC): tối thiểu ~130–180 ms.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenBluetoothSettings,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Bluetooth (AAC)", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSoundSettings,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Âm thanh (EQ)", maxLines = 1)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onOpenBatteryOptimizationSettings,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Pin không hạn chế", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenDeveloperSettings,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Nhà phát triển", maxLines = 1)
+                    }
                 }
             }
         }
@@ -1539,7 +1633,8 @@ private fun DiagnosticsCard(
     onToggleExpanded: () -> Unit,
     onClearCache: () -> Unit,
     onReconnectAap: () -> Unit,
-    onStrict07FilterToggle: (Boolean) -> Unit
+    onStrict07FilterToggle: (Boolean) -> Unit,
+    onAutoTryAapToggle: (Boolean) -> Unit
 ) {
     val status = uiState.activeStatus
     val clipboard = LocalClipboardManager.current
@@ -1637,6 +1732,24 @@ private fun DiagnosticsCard(
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Tự thử L2CAP AAP khi mở app (tắt để giảm độ trễ HyperOS)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = uiState.features.autoTryAapL2cap,
+                            onCheckedChange = onAutoTryAapToggle
+                        )
+                    }
                     OutlinedButton(onClick = onReconnectAap) {
                         Text("Thử kết nối lại AAP (0x1001)")
                     }
@@ -1730,7 +1843,7 @@ private fun DiagnosticsCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             val report = buildString {
-                                appendLine("=== AirPods Companion Diagnostics (v1.2.1) ===")
+                                appendLine("=== AirPods Companion Diagnostics (v1.2.2) ===")
                                 appendLine("Device: ${uiState.selectedOrConnectedAirPods?.name} (${uiState.selectedOrConnectedAirPods?.address})")
                                 appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}")
                                 appendLine("AAP State=${uiState.aapConnectionState}, Strategy=${uiState.aapStrategy}, Packets=${uiState.aapPacketsReceived}")

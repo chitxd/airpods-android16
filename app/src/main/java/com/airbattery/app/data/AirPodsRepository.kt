@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.airbattery.app.bluetooth.AirPodsBleScanner
@@ -53,7 +54,13 @@ class AirPodsRepository(context: Context) {
         refreshState()
     }
 
-    private val aapClient = AapL2capClient(onSnapshot = ::handleAapSnapshot)
+    private val aapClient = AapL2capClient(
+        onSnapshot = ::handleAapSnapshot,
+        onAllStrategiesTimedOut = {
+            // Remember this ROM blocks L2CAP 0x1001 so future opens have 0 ms L2CAP lag.
+            updateFeatures { it.copy(autoTryAapL2cap = false) }
+        }
+    )
 
     private val bleScanner = AirPodsBleScanner(
         context = appContext,
@@ -122,6 +129,7 @@ class AirPodsRepository(context: Context) {
         val hasOverlay = popupOverlayManager.canDrawOverlays()
         val hasNotifListener = isNotificationListenerEnabled()
         val hasPhone = callManager.hasPhonePermissions()
+        val batteryOptIgnored = isBatteryOptimizationIgnored()
         val btEnabled = classicMonitor.isBluetoothEnabled()
 
         if (classicMonitor.hasConnectPermission() && btEnabled) {
@@ -145,11 +153,11 @@ class AirPodsRepository(context: Context) {
             ?: pairedDevices.firstOrNull { it.isConnected && it.isLikelyAirPods }
             ?: pairedDevices.firstOrNull { it.isLikelyAirPods }
 
-        // Automatically maintain direct AAP L2CAP socket whenever AirPods are connected via Classic BT.
-        if (classicMonitor.hasConnectPermission() && btEnabled && targetDevice?.isConnected == true) {
+        // Automatically maintain direct AAP L2CAP socket only when enabled by user/auto-probe.
+        if (classicMonitor.hasConnectPermission() && btEnabled && targetDevice?.isConnected == true && currentState.features.autoTryAapL2cap) {
             val btDevice = classicMonitor.getBluetoothDevice(targetDevice.address)
             aapClient.ensureConnected(classicMonitor.getAdapter(), btDevice)
-        } else {
+        } else if (targetDevice?.isConnected != true) {
             aapClient.disconnect()
         }
 
@@ -170,6 +178,7 @@ class AirPodsRepository(context: Context) {
                 hasOverlayPermission = hasOverlay,
                 hasNotificationListenerAccess = hasNotifListener,
                 hasPhonePermissions = hasPhone,
+                isBatteryOptimizationIgnored = batteryOptIgnored,
                 isBluetoothEnabled = btEnabled,
                 pairedDevices = pairedDevices,
                 activeStatus = mergedStatus,
@@ -355,6 +364,13 @@ class AirPodsRepository(context: Context) {
         }
     }
 
+    fun isBatteryOptimizationIgnored(): Boolean {
+        return runCatching {
+            val pm = appContext.getSystemService(PowerManager::class.java)
+            pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+        }.getOrDefault(false)
+    }
+
     fun isNotificationListenerEnabled(): Boolean {
         val flat = Settings.Secure.getString(
             appContext.contentResolver,
@@ -447,6 +463,7 @@ class AirPodsRepository(context: Context) {
             status = status,
             mode = updated.features.earDetectionMode,
             isCallActive = updated.callState != CallStateKind.IDLE,
+            debounceMs = updated.features.earDetectionSpeed.debounceMs,
             nowMs = status.timestampMs
         )
 
@@ -476,6 +493,12 @@ class AirPodsRepository(context: Context) {
             else EarDetectionMode.PAUSE_ON_ONE_REMOVED
         }.getOrDefault(EarDetectionMode.PAUSE_ON_ONE_REMOVED)
 
+        val earSpeedName = prefs.getString(KEY_EAR_DETECTION_SPEED, null)
+        val earSpeed = runCatching {
+            if (earSpeedName != null) com.airbattery.app.model.EarDetectionSpeed.valueOf(earSpeedName)
+            else com.airbattery.app.model.EarDetectionSpeed.FAST
+        }.getOrDefault(com.airbattery.app.model.EarDetectionSpeed.FAST)
+
         val singleActionName = prefs.getString(KEY_RINGING_SINGLE_ACTION, null)
         val singleAction = runCatching {
             if (singleActionName != null) RingingSinglePressAction.valueOf(singleActionName)
@@ -485,6 +508,8 @@ class AirPodsRepository(context: Context) {
         return FeatureSettings(
             lidPopupEnabled = prefs.getBoolean(KEY_LID_POPUP, true),
             earDetectionMode = earMode,
+            earDetectionSpeed = earSpeed,
+            autoTryAapL2cap = prefs.getBoolean(KEY_AUTO_TRY_AAP, true),
             announceNotificationsEnabled = prefs.getBoolean(KEY_ANNOUNCE_NOTIFS, false),
             announceOnlyWhenInEar = prefs.getBoolean(KEY_ANNOUNCE_IN_EAR_ONLY, true),
             autoRouteCallAudio = prefs.getBoolean(KEY_AUTO_ROUTE_CALL, true),
@@ -498,6 +523,8 @@ class AirPodsRepository(context: Context) {
         prefs.edit()
             .putBoolean(KEY_LID_POPUP, settings.lidPopupEnabled)
             .putString(KEY_EAR_DETECTION_MODE, settings.earDetectionMode.name)
+            .putString(KEY_EAR_DETECTION_SPEED, settings.earDetectionSpeed.name)
+            .putBoolean(KEY_AUTO_TRY_AAP, settings.autoTryAapL2cap)
             .putBoolean(KEY_ANNOUNCE_NOTIFS, settings.announceNotificationsEnabled)
             .putBoolean(KEY_ANNOUNCE_IN_EAR_ONLY, settings.announceOnlyWhenInEar)
             .putBoolean(KEY_AUTO_ROUTE_CALL, settings.autoRouteCallAudio)
@@ -524,6 +551,8 @@ class AirPodsRepository(context: Context) {
         private const val KEY_MIN_RSSI = "min_rssi"
         private const val KEY_LID_POPUP = "lid_popup_enabled"
         private const val KEY_EAR_DETECTION_MODE = "ear_detection_mode"
+        private const val KEY_EAR_DETECTION_SPEED = "ear_detection_speed"
+        private const val KEY_AUTO_TRY_AAP = "auto_try_aap_l2cap"
         private const val KEY_ANNOUNCE_NOTIFS = "announce_notifs_enabled"
         private const val KEY_ANNOUNCE_IN_EAR_ONLY = "announce_in_ear_only"
         private const val KEY_AUTO_ROUTE_CALL = "auto_route_call_audio"

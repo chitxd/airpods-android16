@@ -5,7 +5,7 @@ package com.airbattery.app.ui
  * Triggers on lid-closed -> lid-open or disconnected -> connected transitions, respecting cooldown.
  */
 class LidPopupTrigger(
-    private val cooldownMs: Long = 15_000L
+    private val cooldownMs: Long = 5_000L
 ) {
     private var lastLidOpen: Boolean? = null
     private var lastClassicConnected: Boolean? = null

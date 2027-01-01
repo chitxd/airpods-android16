@@ -13,7 +13,7 @@ enum class EarMediaAction {
  * Includes debounce to avoid accidental pauses from transient BLE packet flips.
  */
 class EarDetectionStateMachine(
-    private val debounceMs: Long = 1_200L,
+    private val defaultDebounceMs: Long = 1_200L,
     private val resumeWindowMs: Long = 300_000L
 ) {
     private var lastInEarCount: Int? = null
@@ -29,7 +29,8 @@ class EarDetectionStateMachine(
         mode: EarDetectionMode,
         isMusicActive: Boolean,
         isCallActive: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        debounceMs: Long = defaultDebounceMs
     ): EarMediaAction {
         if (mode == EarDetectionMode.OFF || isCallActive) {
             resetPending()

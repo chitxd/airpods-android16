@@ -77,7 +77,8 @@ object StrategyFallbackRunner {
  */
 @SuppressLint("MissingPermission")
 class AapL2capClient(
-    private val onSnapshot: (AapSessionSnapshot) -> Unit
+    private val onSnapshot: (AapSessionSnapshot) -> Unit,
+    private val onAllStrategiesTimedOut: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -226,11 +227,12 @@ class AapL2capClient(
                     if (activeSocket === connectedSocket) activeSocket = null
                 }
             } else if (isActive) {
+                onAllStrategiesTimedOut()
                 onSnapshot(
                     AapSessionSnapshot(
                         connectionState = AapConnectionState.DISCONNECTED,
                         strategy = "${ordered.size} kiểu socket thật",
-                        lastError = "HyperOS / Android 16 (chưa root) đang chặn kênh L2CAP 0x1001 (${ordered.size} kiểu socket đều timeout). Đã dừng lặp để nhường sóng Bluetooth cho quét BLE 0x07.",
+                        lastError = "HyperOS / Android 16 (chưa root) chặn kênh L2CAP 0x1001 (${ordered.size} kiểu socket đều timeout). Đã tự tắt tự-thử L2CAP để giảm độ trễ BLE xuống mức thấp nhất.",
                         attemptSummary = result.summary
                     )
                 )
@@ -273,6 +275,6 @@ class AapL2capClient(
     }
 
     companion object {
-        private const val PER_STRATEGY_TIMEOUT_MS = 3_500L
+        private const val PER_STRATEGY_TIMEOUT_MS = 2_000L
     }
 }

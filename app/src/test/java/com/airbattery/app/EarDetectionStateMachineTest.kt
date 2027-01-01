@@ -95,4 +95,21 @@ class EarDetectionStateMachineTest {
             sm.onSample(false, false, EarDetectionMode.OFF, true, false, 5_000L)
         )
     }
+
+    @Test
+    fun fastDebounceMode_reactsWithin350ms() {
+        val sm = EarDetectionStateMachine(defaultDebounceMs = 1_200L)
+        assertEquals(
+            EarMediaAction.NONE,
+            sm.onSample(true, true, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_000L, debounceMs = 350L)
+        )
+        assertEquals(
+            EarMediaAction.NONE,
+            sm.onSample(true, false, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_200L, debounceMs = 350L)
+        )
+        assertEquals(
+            EarMediaAction.PAUSE,
+            sm.onSample(true, false, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_560L, debounceMs = 350L)
+        )
+    }
 }

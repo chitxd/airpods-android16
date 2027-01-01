@@ -80,6 +80,12 @@ enum class EarDetectionMode {
     PAUSE_ON_BOTH_REMOVED
 }
 
+enum class EarDetectionSpeed(val debounceMs: Long, val label: String) {
+    FAST(350L, "Nhanh (0.35s)"),
+    BALANCED(700L, "Cân bằng (0.7s)"),
+    STABLE(1_200L, "Ổn định (1.2s)")
+}
+
 enum class RingingSinglePressAction {
     ANSWER_CALL,
     REJECT_CALL
@@ -100,6 +106,8 @@ enum class FinderChannel {
 data class FeatureSettings(
     val lidPopupEnabled: Boolean = true,
     val earDetectionMode: EarDetectionMode = EarDetectionMode.PAUSE_ON_ONE_REMOVED,
+    val earDetectionSpeed: EarDetectionSpeed = EarDetectionSpeed.FAST,
+    val autoTryAapL2cap: Boolean = true,
     val announceNotificationsEnabled: Boolean = false,
     val announceOnlyWhenInEar: Boolean = true,
     val autoRouteCallAudio: Boolean = true,
@@ -124,6 +132,7 @@ data class AirPodsUiState(
     val hasOverlayPermission: Boolean = false,
     val hasNotificationListenerAccess: Boolean = false,
     val hasPhonePermissions: Boolean = false,
+    val isBatteryOptimizationIgnored: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val pairedDevices: List<PairedBluetoothDevice> = emptyList(),
     val selectedDeviceAddress: String? = null,

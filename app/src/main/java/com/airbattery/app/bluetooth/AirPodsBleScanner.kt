@@ -14,13 +14,6 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AppleBleSample
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
 data class BleScanStats(
     val totalPackets: Int,
@@ -49,10 +42,8 @@ class AirPodsBleScanner(
 ) {
     private val bluetoothManager: BluetoothManager? =
         context.getSystemService(BluetoothManager::class.java)
-    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var activeScanner: BluetoothLeScanner? = null
-    private var flushJob: Job? = null
     private var currentLowLatency: Boolean? = null
     private var currentStrict07: Boolean? = null
 
@@ -83,8 +74,6 @@ class AirPodsBleScanner(
         }
 
         override fun onScanFailed(errorCode: Int) {
-            flushJob?.cancel()
-            flushJob = null
             isScanning = false
             currentLowLatency = null
             currentStrict07 = null
@@ -264,13 +253,6 @@ class AirPodsBleScanner(
             )
         }
 
-        val useBatching = runCatching { adapter.isOffloadedScanBatchingSupported }.getOrDefault(false)
-        val reportDelayMs = if (useBatching) {
-            if (lowLatency) 500L else 1_000L
-        } else {
-            0L
-        }
-
         val settings = ScanSettings.Builder()
             .setScanMode(
                 if (lowLatency) ScanSettings.SCAN_MODE_LOW_LATENCY
@@ -281,7 +263,8 @@ class AirPodsBleScanner(
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
             .setLegacy(false)
             .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
-            .setReportDelay(reportDelayMs)
+            // Zero batching delay delivers BLE frames instantaneously.
+            .setReportDelay(0L)
             .build()
 
         return try {
@@ -290,9 +273,6 @@ class AirPodsBleScanner(
             isScanning = true
             currentLowLatency = lowLatency
             currentStrict07 = useStrict07Filter
-            if (useBatching) {
-                startFlushLoop(scanner, if (lowLatency) 500L else 2_000L)
-            }
             onScanStateChanged(true, null)
             true
         } catch (_: SecurityException) {
@@ -311,29 +291,7 @@ class AirPodsBleScanner(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startFlushLoop(scanner: BluetoothLeScanner, intervalMs: Long) {
-        flushJob?.cancel()
-        flushJob = flushScope.launch {
-            while (isActive && isScanning) {
-                delay(intervalMs)
-                if (!isActive || !isScanning) break
-                try {
-                    if (hasRequiredScanPermissions()) {
-                        scanner.flushPendingScanResults(scanCallback)
-                    }
-                } catch (_: SecurityException) {
-                    break
-                } catch (_: IllegalStateException) {
-                    break
-                }
-            }
-        }
-    }
-
-    @SuppressLint("MissingPermission")
     fun stop() {
-        flushJob?.cancel()
-        flushJob = null
         val scanner = activeScanner
         if (isScanning && scanner != null) {
             try {
@@ -401,7 +359,7 @@ class AirPodsBleScanner(
         private const val FIND_MY_TYPE = 0x12
         private const val FIND_MY_NEARBY_RSSI = -65
         private const val FIND_MY_WINDOW_MS = 30_000L
-        private const val STATS_THROTTLE_MS = 1_000L
+        private const val STATS_THROTTLE_MS = 350L
         private const val STRONGEST_APPLE_WINDOW_MS = 15_000L
         private const val SAMPLE_RETENTION_MS = 30_000L
     }
