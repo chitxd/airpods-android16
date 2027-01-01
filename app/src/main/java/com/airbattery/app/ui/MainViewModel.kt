@@ -3,6 +3,7 @@ package com.airbattery.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.airbattery.app.AirBatteryApplication
+import com.airbattery.app.bluetooth.aap.AapAncMode
 import com.airbattery.app.model.AirPodsUiState
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.FinderChannel
@@ -110,4 +111,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startFinder(channel: FinderChannel) = repository.startFinder(channel)
 
     fun stopFinder() = repository.stopFinder()
+
+    fun setAncMode(mode: AapAncMode): Boolean = repository.setAncMode(mode)
+
+    fun reconnectAap() = repository.reconnectAap()
 }

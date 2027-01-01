@@ -1,5 +1,8 @@
 package com.airbattery.app.model
 
+import com.airbattery.app.bluetooth.aap.AapAncMode
+import com.airbattery.app.bluetooth.aap.AapConnectionState
+
 enum class AirPodsModel(
     val modelId: Int,
     val displayName: String,
@@ -22,6 +25,13 @@ enum class AirPodsModel(
             return entries.firstOrNull { it.modelId == modelId } ?: UNKNOWN
         }
     }
+}
+
+enum class BatterySource(val badgeLabel: String) {
+    NONE("Chưa có dữ liệu"),
+    AAP_L2CAP("AAP 1%"),
+    BLE_BEACON("BLE 10%"),
+    HFP_FALLBACK("HFP")
 }
 
 data class PodBattery(
@@ -47,7 +57,8 @@ data class AirPodsStatus(
     val rssi: Int,
     val bleAddress: String?,
     val timestampMs: Long,
-    val rawHex: String
+    val rawHex: String,
+    val batterySource: BatterySource = BatterySource.BLE_BEACON
 )
 
 data class PairedBluetoothDevice(
@@ -122,6 +133,12 @@ data class AirPodsUiState(
     val appleBlePacketsSeen: Int = 0,
     val lastAppleRawHex: String? = null,
     val lastAppleRssi: Int? = null,
+    val aapConnectionState: AapConnectionState = AapConnectionState.DISCONNECTED,
+    val aapStrategy: String? = null,
+    val aapLastError: String? = null,
+    val aapPacketsReceived: Int = 0,
+    val aapLastRawHex: String? = null,
+    val ancMode: AapAncMode? = null,
     val isScanning: Boolean = false,
     val isServiceRunning: Boolean = false,
     val modelFilter: ModelFilterMode = ModelFilterMode.ALL_AIRPODS,

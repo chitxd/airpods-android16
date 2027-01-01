@@ -170,6 +170,8 @@ class AirPodsPacketParserTest {
         assertNull(AirPodsPacketParser.parse(buildPacket(type = 0x06), rssi = -50))
         assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x05), rssi = -50))
         assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x20), rssi = -50))
+        // Non-0x01 prefix (e.g. 0x07 identity-address frame) must be rejected
+        assertNull(AirPodsPacketParser.parse(buildPacket(prefix = 0x07), rssi = -50))
     }
 
     @Test

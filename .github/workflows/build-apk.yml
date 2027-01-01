@@ -36,24 +36,24 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --stacktrace
 
       - name: Prepare APK artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.0.1-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.1.0-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AirPodsCompanion-Android16-v1.0.1-debug
-          path: AirPodsCompanion-Android16-v1.0.1-debug.apk
+          name: AirPodsCompanion-Android16-v1.1.0-debug
+          path: AirPodsCompanion-Android16-v1.1.0-debug.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.1"
-          APK="AirPodsCompanion-Android16-v1.0.1-debug.apk"
+          TAG="v1.1.0"
+          APK="AirPodsCompanion-Android16-v1.1.0-debug.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "AirPods Companion v1.0.1 (Android 16)" \
-              --notes "Bản sửa lỗi nhận diện pin BLE trên Android 16 (HyperOS / Android 12–16): gỡ cờ neverForLocation, hỗ trợ quyền Vị trí chính xác + kiểm tra bật GPS, nâng cấp parser TLV đa gói tin Apple 0x004C, bỏ lọc phần cứng cứng khi quét foreground, thêm fallback getBatteryLevel() và bộ đếm chẩn đoán BLE trực tiếp."
+              --title "AirPods Companion v1.1.0 (Android 16 — AAP L2CAP 1%)" \
+              --notes "Bổ sung kết nối trực tiếp Apple Accessory Protocol (AAP) qua BR/EDR L2CAP PSM 0x1001 (theo kiến trúc CAPod): đọc pin Tai trái / Tai phải / Hộp sạc chính xác từng 1% mà không cần chờ BLE beacon, cảm biến trong tai thời gian thực, chuyển chế độ Chống ồn (ANC) / Xuyên âm / Tắt trực tiếp trên AirPods Pro Gen 1, và lọc gói BLE Apple mạnh nhất."
           fi

@@ -76,6 +76,10 @@ object AirPodsPacketParser {
         val slice = extractProximityPairingPayload(manufacturerData) ?: return null
         if (slice.size < MIN_SLICE_LENGTH) return null
 
+        // Pods also emit 0x07 frames with non-0x01 prefix (e.g., 0x07 from identity address on connect)
+        // whose bytes are not plaintext battery status (CAPod #603).
+        if ((slice[2].toInt() and 0xFF) != 0x01) return null
+
         val rawModelId = ((slice[3].toInt() and 0xFF) shl 8) or
             (slice[4].toInt() and 0xFF)
         val model = AirPodsModel.fromModelId(rawModelId)

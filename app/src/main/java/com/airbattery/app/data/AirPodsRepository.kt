@@ -9,12 +9,18 @@ import androidx.core.content.ContextCompat
 import com.airbattery.app.bluetooth.AirPodsBleScanner
 import com.airbattery.app.bluetooth.BeaconSelector
 import com.airbattery.app.bluetooth.BluetoothClassicMonitor
+import com.airbattery.app.bluetooth.aap.AapAncMode
+import com.airbattery.app.bluetooth.aap.AapConnectionState
+import com.airbattery.app.bluetooth.aap.AapL2capClient
+import com.airbattery.app.bluetooth.aap.AapSessionSnapshot
+import com.airbattery.app.bluetooth.aap.AirPodsStatusMerger
 import com.airbattery.app.call.AirPodsCallManager
 import com.airbattery.app.finder.AirPodsFinderPlayer
 import com.airbattery.app.finder.RssiDistanceEstimator
 import com.airbattery.app.media.EarDetectionController
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.CallStateKind
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.FeatureSettings
 import com.airbattery.app.model.FinderChannel
@@ -40,9 +46,14 @@ class AirPodsRepository(context: Context) {
     private val finderPlayer = AirPodsFinderPlayer()
     private val speechAnnouncer = SpeechAnnouncer(appContext)
 
+    @Volatile
+    private var latestAapSnapshot: AapSessionSnapshot? = null
+
     private val classicMonitor = BluetoothClassicMonitor(appContext) {
         refreshState()
     }
+
+    private val aapClient = AapL2capClient(onSnapshot = ::handleAapSnapshot)
 
     private val bleScanner = AirPodsBleScanner(
         context = appContext,
@@ -109,7 +120,7 @@ class AirPodsRepository(context: Context) {
         val hasPhone = callManager.hasPhonePermissions()
         val btEnabled = classicMonitor.isBluetoothEnabled()
 
-        if (hasBtPermissions && btEnabled) {
+        if (classicMonitor.hasConnectPermission() && btEnabled) {
             classicMonitor.bindProfileProxies()
         }
         callManager.refreshPermissions()
@@ -121,19 +132,32 @@ class AirPodsRepository(context: Context) {
         }
 
         val currentState = _uiState.value
-        val activeStatus = beaconSelector.selectCurrent(
+        val bleStatus = beaconSelector.selectCurrent(
             filterMode = currentState.modelFilter,
             minRssi = currentState.minRssi
         )
 
+        val targetDevice = pairedDevices.firstOrNull { it.address == currentState.selectedDeviceAddress }
+            ?: pairedDevices.firstOrNull { it.isConnected && it.isLikelyAirPods }
+            ?: pairedDevices.firstOrNull { it.isLikelyAirPods }
+
+        // Automatically maintain direct AAP L2CAP socket whenever AirPods are connected via Classic BT.
+        if (classicMonitor.hasConnectPermission() && btEnabled && targetDevice?.isConnected == true) {
+            val btDevice = classicMonitor.getBluetoothDevice(targetDevice.address)
+            aapClient.ensureConnected(btDevice)
+        } else {
+            aapClient.disconnect()
+        }
+
+        val mergedStatus = AirPodsStatusMerger.merge(
+            aapSnapshot = latestAapSnapshot,
+            bleStatus = bleStatus,
+            connectedAddress = targetDevice?.address
+        )
+
         val prevConnected = currentState.isClassicConnected
         val updated = _uiState.updateAndGetCompat { state ->
-            val targetDevice = pairedDevices.firstOrNull { it.address == state.selectedDeviceAddress }
-                ?: pairedDevices.firstOrNull { it.isConnected && it.isLikelyAirPods }
-                ?: pairedDevices.firstOrNull { it.isLikelyAirPods }
-
             val hfpConnected = classicMonitor.isHfpProfileConnected(targetDevice?.address)
-
             state.copy(
                 hasBluetoothPermissions = hasBtPermissions,
                 hasLocationPermission = hasLocationPerm,
@@ -144,21 +168,35 @@ class AirPodsRepository(context: Context) {
                 hasPhonePermissions = hasPhone,
                 isBluetoothEnabled = btEnabled,
                 pairedDevices = pairedDevices,
-                activeStatus = activeStatus,
+                activeStatus = mergedStatus,
                 hfpFallbackBattery = targetDevice?.hfpBatteryPercent,
                 isHfpCallProfileConnected = hfpConnected,
                 isScanning = bleScanner.isScanning
             )
         }
 
-        // Trigger popup when AirPods just connected over Classic BT and a recent status exists.
-        if (!prevConnected && updated.isClassicConnected && updated.features.lidPopupEnabled && activeStatus != null) {
-            if (lidPopupTrigger.shouldShowPopup(activeStatus.isLidOpen, true, System.currentTimeMillis())) {
-                popupOverlayManager.show(activeStatus, updated.selectedOrConnectedAirPods?.name)
+        if (!prevConnected && updated.isClassicConnected && updated.features.lidPopupEnabled && mergedStatus != null) {
+            if (lidPopupTrigger.shouldShowPopup(mergedStatus.isLidOpen, true, System.currentTimeMillis())) {
+                popupOverlayManager.show(mergedStatus, updated.selectedOrConnectedAirPods?.name)
             }
         }
 
         AirPodsBatteryWidgetProvider.updateAll(appContext, updated)
+    }
+
+    fun reconnectAap() {
+        val target = _uiState.value.selectedOrConnectedAirPods ?: return
+        if (!classicMonitor.hasConnectPermission() || !classicMonitor.isBluetoothEnabled()) return
+        val btDevice = classicMonitor.getBluetoothDevice(target.address) ?: return
+        aapClient.reconnectNow(btDevice)
+    }
+
+    fun setAncMode(mode: AapAncMode): Boolean {
+        val ok = aapClient.setAncMode(mode)
+        if (ok) {
+            _uiState.update { it.copy(ancMode = mode) }
+        }
+        return ok
     }
 
     fun startScanning(lowLatency: Boolean) {
@@ -172,20 +210,26 @@ class AirPodsRepository(context: Context) {
 
     fun selectPairedDevice(address: String?) {
         prefs.edit().putString(KEY_SELECTED_ADDRESS, address).apply()
+        latestAapSnapshot = null
         _uiState.update { it.copy(selectedDeviceAddress = address) }
         refreshState()
     }
 
     fun setModelFilter(mode: ModelFilterMode) {
         prefs.edit().putString(KEY_MODEL_FILTER, mode.name).apply()
-        val activeStatus = beaconSelector.selectCurrent(
+        val bleStatus = beaconSelector.selectCurrent(
             filterMode = mode,
             minRssi = _uiState.value.minRssi
+        )
+        val merged = AirPodsStatusMerger.merge(
+            aapSnapshot = latestAapSnapshot,
+            bleStatus = bleStatus,
+            connectedAddress = _uiState.value.selectedOrConnectedAirPods?.address
         )
         _uiState.update { state ->
             state.copy(
                 modelFilter = mode,
-                activeStatus = activeStatus
+                activeStatus = merged
             )
         }
     }
@@ -193,14 +237,19 @@ class AirPodsRepository(context: Context) {
     fun setMinRssi(rssi: Int) {
         val clamped = rssi.coerceIn(-95, -40)
         prefs.edit().putInt(KEY_MIN_RSSI, clamped).apply()
-        val activeStatus = beaconSelector.selectCurrent(
+        val bleStatus = beaconSelector.selectCurrent(
             filterMode = _uiState.value.modelFilter,
             minRssi = clamped
+        )
+        val merged = AirPodsStatusMerger.merge(
+            aapSnapshot = latestAapSnapshot,
+            bleStatus = bleStatus,
+            connectedAddress = _uiState.value.selectedOrConnectedAirPods?.address
         )
         _uiState.update { state ->
             state.copy(
                 minRssi = clamped,
-                activeStatus = activeStatus
+                activeStatus = merged
             )
         }
     }
@@ -224,6 +273,7 @@ class AirPodsRepository(context: Context) {
         lidPopupTrigger.reset()
         rssiEstimator.reset()
         bleScanner.resetStats()
+        latestAapSnapshot = null
         val updated = _uiState.updateAndGetCompat {
             it.copy(
                 activeStatus = null,
@@ -234,7 +284,11 @@ class AirPodsRepository(context: Context) {
                 totalBlePacketsSeen = 0,
                 appleBlePacketsSeen = 0,
                 lastAppleRawHex = null,
-                lastAppleRssi = null
+                lastAppleRssi = null,
+                aapPacketsReceived = 0,
+                aapLastRawHex = null,
+                aapLastError = null,
+                ancMode = null
             )
         }
         AirPodsBatteryWidgetProvider.updateAll(appContext, updated)
@@ -293,19 +347,74 @@ class AirPodsRepository(context: Context) {
         return flat.contains(appContext.packageName)
     }
 
+    private fun handleAapSnapshot(snapshot: AapSessionSnapshot) {
+        // Keep last good battery data while reconnecting, only overwrite batteries when new frame arrives.
+        val prev = latestAapSnapshot
+        val mergedAap = if (!snapshot.hasAnyBattery && prev != null && prev.hasAnyBattery && snapshot.connectionState != AapConnectionState.DISCONNECTED) {
+            prev.copy(
+                connectionState = snapshot.connectionState,
+                strategy = snapshot.strategy ?: prev.strategy,
+                lastError = snapshot.lastError,
+                packetsReceived = maxOf(snapshot.packetsReceived, prev.packetsReceived),
+                lastPacketHex = snapshot.lastPacketHex ?: prev.lastPacketHex
+            )
+        } else if (snapshot.connectionState == AapConnectionState.DISCONNECTED && prev != null && prev.hasAnyBattery) {
+            prev.copy(
+                connectionState = AapConnectionState.DISCONNECTED,
+                strategy = snapshot.strategy ?: prev.strategy,
+                lastError = snapshot.lastError
+            )
+        } else {
+            snapshot
+        }
+        latestAapSnapshot = mergedAap
+
+        val currentState = _uiState.value
+        val bleStatus = beaconSelector.selectCurrent(
+            filterMode = currentState.modelFilter,
+            minRssi = currentState.minRssi
+        )
+        val mergedStatus = AirPodsStatusMerger.merge(
+            aapSnapshot = mergedAap,
+            bleStatus = bleStatus,
+            connectedAddress = currentState.selectedOrConnectedAirPods?.address
+        )
+
+        val updated = _uiState.updateAndGetCompat { state ->
+            state.copy(
+                activeStatus = mergedStatus,
+                aapConnectionState = snapshot.connectionState,
+                aapStrategy = snapshot.strategy ?: state.aapStrategy,
+                aapLastError = snapshot.lastError,
+                aapPacketsReceived = maxOf(snapshot.packetsReceived, state.aapPacketsReceived),
+                aapLastRawHex = snapshot.lastPacketHex ?: state.aapLastRawHex,
+                ancMode = snapshot.ancMode ?: state.ancMode
+            )
+        }
+
+        if (mergedStatus != null) {
+            applyStatusSideEffects(updated, mergedStatus)
+        }
+    }
+
     private fun handleParsedPacket(status: AirPodsStatus) {
         val currentState = _uiState.value
-        val selected = beaconSelector.onBeaconReceived(
+        val bleSelected = beaconSelector.onBeaconReceived(
             status = status,
             filterMode = currentState.modelFilter,
             minRssi = currentState.minRssi
         ) ?: return
 
-        val proximity = rssiEstimator.addSample(selected.rssi)
+        val proximity = rssiEstimator.addSample(bleSelected.rssi)
+        val mergedStatus = AirPodsStatusMerger.merge(
+            aapSnapshot = latestAapSnapshot,
+            bleStatus = bleSelected,
+            connectedAddress = currentState.selectedOrConnectedAirPods?.address
+        ) ?: bleSelected
 
         val updated = _uiState.updateAndGetCompat { state ->
             state.copy(
-                activeStatus = selected,
+                activeStatus = mergedStatus,
                 smoothedRssi = proximity.smoothedRssi,
                 proximityPercent = proximity.percent,
                 proximityLabel = proximity.label,
@@ -313,21 +422,23 @@ class AirPodsRepository(context: Context) {
             )
         }
 
-        // Automatic Ear Detection (Play / Pause)
+        applyStatusSideEffects(updated, mergedStatus)
+    }
+
+    private fun applyStatusSideEffects(updated: AirPodsUiState, status: AirPodsStatus) {
         earDetectionController.onStatusUpdate(
-            status = selected,
+            status = status,
             mode = updated.features.earDetectionMode,
-            isCallActive = updated.callState != com.airbattery.app.model.CallStateKind.IDLE,
-            nowMs = selected.timestampMs
+            isCallActive = updated.callState != CallStateKind.IDLE,
+            nowMs = status.timestampMs
         )
 
-        // iPhone-style lid-open popup overlay
         val deviceName = updated.selectedOrConnectedAirPods?.name
         if (updated.features.lidPopupEnabled) {
-            if (lidPopupTrigger.shouldShowPopup(selected.isLidOpen, updated.isClassicConnected, selected.timestampMs)) {
-                popupOverlayManager.show(selected, deviceName)
+            if (lidPopupTrigger.shouldShowPopup(status.isLidOpen, updated.isClassicConnected, status.timestampMs)) {
+                popupOverlayManager.show(status, deviceName)
             } else {
-                popupOverlayManager.updateIfShowing(selected, deviceName)
+                popupOverlayManager.updateIfShowing(status, deviceName)
             }
         }
 

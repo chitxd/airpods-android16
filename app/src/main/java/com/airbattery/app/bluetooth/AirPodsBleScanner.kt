@@ -42,6 +42,7 @@ class AirPodsBleScanner(
     private var applePacketsSeen: Int = 0
     private var lastAppleHex: String? = null
     private var lastAppleRssi: Int? = null
+    private var lastAppleTimestampMs: Long = 0L
     private var lastStatsEmitMs: Long = 0L
 
     var isScanning: Boolean = false
@@ -74,8 +75,14 @@ class AirPodsBleScanner(
 
         if (data != null) {
             applePacketsSeen += 1
-            lastAppleHex = AirPodsPacketParser.toHexString(data)
-            lastAppleRssi = result.rssi
+            val shouldUpdateBestApple = lastAppleHex == null ||
+                (now - lastAppleTimestampMs) > STRONGEST_APPLE_WINDOW_MS ||
+                result.rssi >= (lastAppleRssi ?: Int.MIN_VALUE)
+            if (shouldUpdateBestApple) {
+                lastAppleHex = AirPodsPacketParser.toHexString(data)
+                lastAppleRssi = result.rssi
+                lastAppleTimestampMs = now
+            }
             onRawBleStats(totalPacketsSeen, applePacketsSeen, lastAppleHex, lastAppleRssi)
             lastStatsEmitMs = now
 
@@ -199,6 +206,7 @@ class AirPodsBleScanner(
         applePacketsSeen = 0
         lastAppleHex = null
         lastAppleRssi = null
+        lastAppleTimestampMs = 0L
         lastStatsEmitMs = 0L
     }
 
@@ -235,5 +243,6 @@ class AirPodsBleScanner(
 
     companion object {
         private const val STATS_THROTTLE_MS = 1_000L
+        private const val STRONGEST_APPLE_WINDOW_MS = 15_000L
     }
 }

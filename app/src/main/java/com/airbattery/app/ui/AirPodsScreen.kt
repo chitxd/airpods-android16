@@ -85,8 +85,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.airbattery.app.bluetooth.aap.AapAncMode
+import com.airbattery.app.bluetooth.aap.AapConnectionState
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.BatterySource
 import com.airbattery.app.model.CallStateKind
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.FinderChannel
@@ -135,7 +138,9 @@ fun AirPodsScreen(
     onStopFinder: () -> Unit,
     onFilterChange: (ModelFilterMode) -> Unit,
     onMinRssiChange: (Int) -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onSetAncMode: (AapAncMode) -> Unit,
+    onReconnectAap: () -> Unit
 ) {
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showDevicePicker by remember { mutableStateOf(false) }
@@ -199,7 +204,9 @@ fun AirPodsScreen(
                 onOpenLocationSettings = onOpenLocationSettings,
                 onPickDevice = { showDevicePicker = true },
                 onShowPopupPreview = onShowPopupPreview,
-                onClearCache = onClearCache
+                onClearCache = onClearCache,
+                onSetAncMode = onSetAncMode,
+                onReconnectAap = onReconnectAap
             )
 
             AppTab.FEATURES -> FeaturesTabContent(
@@ -268,7 +275,9 @@ private fun BatteryTabContent(
     onOpenLocationSettings: () -> Unit,
     onPickDevice: () -> Unit,
     onShowPopupPreview: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onSetAncMode: (AapAncMode) -> Unit,
+    onReconnectAap: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -315,6 +324,15 @@ private fun BatteryTabContent(
             )
         }
 
+        if (uiState.aapConnectionState == AapConnectionState.CONNECTED) {
+            item {
+                AncControlCard(
+                    currentMode = uiState.ancMode,
+                    onSelectMode = onSetAncMode
+                )
+            }
+        }
+
         item {
             OutlinedButton(
                 onClick = onShowPopupPreview,
@@ -335,7 +353,8 @@ private fun BatteryTabContent(
                 uiState = uiState,
                 expanded = showDiagnostics,
                 onToggleExpanded = onToggleDiagnostics,
-                onClearCache = onClearCache
+                onClearCache = onClearCache,
+                onReconnectAap = onReconnectAap
             )
         }
 
@@ -1172,9 +1191,11 @@ private fun DeviceHeaderCard(
                     )
                     if (status != null) {
                         StatusPill(
-                            text = if (status.isLidOpen) "Nắp mở" else "Nắp đóng",
-                            active = status.isLidOpen
+                            text = status.batterySource.badgeLabel,
+                            active = status.batterySource == BatterySource.AAP_L2CAP
                         )
+                    } else if (uiState.aapConnectionState == AapConnectionState.CONNECTING) {
+                        StatusPill(text = "Đang nối AAP…", active = false)
                     }
                 }
                 TextButton(onClick = onPickDevice) {
@@ -1415,11 +1436,60 @@ private fun FilterAndSensitivityCard(
 }
 
 @Composable
+private fun AncControlCard(
+    currentMode: AapAncMode?,
+    onSelectMode: (AapAncMode) -> Unit
+) {
+    val modes = listOf(AapAncMode.OFF, AapAncMode.ANC, AapAncMode.TRANSPARENCY)
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Kiểm soát tiếng ồn (AAP trực tiếp)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                modes.forEach { mode ->
+                    val selected = currentMode == mode
+                    if (selected) {
+                        Button(
+                            onClick = { onSelectMode(mode) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Text(mode.label, maxLines = 1)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onSelectMode(mode) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Text(mode.label, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DiagnosticsCard(
     uiState: AirPodsUiState,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onReconnectAap: () -> Unit
 ) {
     val status = uiState.activeStatus
     Card(
@@ -1438,7 +1508,7 @@ private fun DiagnosticsCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Chẩn đoán gói tin BLE (0x004C)",
+                    text = "Chẩn đoán AAP L2CAP & BLE",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1452,29 +1522,74 @@ private fun DiagnosticsCard(
                 Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Kết nối trực tiếp AAP L2CAP (0x1001):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    DiagnosticLine(
+                        "Trạng thái AAP",
+                        when (uiState.aapConnectionState) {
+                            AapConnectionState.CONNECTED -> "Đã kết nối"
+                            AapConnectionState.CONNECTING -> "Đang kết nối…"
+                            AapConnectionState.DISCONNECTED -> "Chưa kết nối"
+                        }
+                    )
+                    uiState.aapStrategy?.let { DiagnosticLine("Socket", it) }
+                    DiagnosticLine("Gói AAP nhận được", "${uiState.aapPacketsReceived}")
+                    uiState.aapLastError?.let { err ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Lỗi AAP: $err",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    uiState.aapLastRawHex?.let { hex ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = hex.chunked(2).joinToString(" "),
+                                modifier = Modifier.padding(8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(onClick = onReconnectAap) {
+                        Text("Kết nối lại AAP (0x1001)")
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Quét BLE Apple (0x004C):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     DiagnosticLine("Tổng gói BLE nhận được", "${uiState.totalBlePacketsSeen}")
                     DiagnosticLine("Gói Apple 0x004C", "${uiState.appleBlePacketsSeen}")
                     DiagnosticLine("Quyền Vị trí chính xác", if (uiState.hasLocationPermission) "Đã cấp" else "Chưa cấp")
                     DiagnosticLine("Công tắc Vị trí (GPS)", if (uiState.isLocationEnabled) "Đang bật" else "Đang tắt")
                     uiState.lastAppleRssi?.let { rssi ->
-                        DiagnosticLine("RSSI gói Apple gần nhất", "$rssi dBm")
+                        DiagnosticLine("RSSI gói Apple mạnh nhất", "$rssi dBm")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (status == null) {
-                        Text(
-                            text = if (uiState.appleBlePacketsSeen > 0) {
-                                "Đã bắt được gói Apple nhưng chưa khớp header Proximity Pairing (0x07). Hãy mở nắp hộp AirPods gần điện thoại hoặc gửi ảnh Raw Hex dưới đây:"
-                            } else {
-                                "Chưa nhận được gói tin Apple 0x004C nào. Hãy kiểm tra quyền Vị trí chính xác, bật GPS và mở nắp hộp AirPods gần điện thoại."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         uiState.lastAppleRawHex?.let { hex ->
-                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Gói Apple gần nhất:",
+                                text = "Gói Apple mạnh nhất gần đây:",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1493,38 +1608,11 @@ private fun DiagnosticsCard(
                             }
                         }
                     } else {
-                        HorizontalDivider()
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val modelHex = "0x" + status.rawModelId.toString(16).uppercase().padStart(4, '0')
+                        DiagnosticLine("Nguồn pin đang hiển thị", status.batterySource.badgeLabel)
                         val timeText = remember(status.timestampMs) {
                             SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(status.timestampMs))
                         }
-
-                        DiagnosticLine("Model ID", "$modelHex (${status.model.displayName})")
-                        DiagnosticLine("Cường độ RSSI", "${status.rssi} dBm")
-                        DiagnosticLine("Đảo kênh (isFlipped)", if (status.isFlipped) "Có" else "Không")
-                        DiagnosticLine("Trạng thái nắp hộp", if (status.isLidOpen) "Đang mở" else "Đã đóng")
-                        DiagnosticLine("Địa chỉ BLE ngẫu nhiên", status.bleAddress ?: "Không rõ")
                         DiagnosticLine("Cập nhật lúc", timeText)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Raw Hex (Apple 0x004C):",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = status.rawHex.chunked(2).joinToString(" "),
-                                modifier = Modifier.padding(10.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     TextButton(onClick = onClearCache) {

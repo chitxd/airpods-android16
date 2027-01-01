@@ -64,7 +64,9 @@ class MainActivity : ComponentActivity() {
                     onStopFinder = viewModel::stopFinder,
                     onFilterChange = viewModel::setModelFilter,
                     onMinRssiChange = viewModel::setMinRssi,
-                    onClearCache = viewModel::clearCachedStatus
+                    onClearCache = viewModel::clearCachedStatus,
+                    onSetAncMode = viewModel::setAncMode,
+                    onReconnectAap = viewModel::reconnectAap
                 )
             }
         }

@@ -285,6 +285,19 @@ class BluetoothClassicMonitor(
     }
 
     @SuppressLint("MissingPermission")
+    fun getBluetoothDevice(address: String?): BluetoothDevice? {
+        if (address.isNullOrBlank() || !hasConnectPermission()) return null
+        return try {
+            bluetoothAdapter?.bondedDevices?.firstOrNull { it.address == address }
+                ?: bluetoothAdapter?.getRemoteDevice(address)
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     fun isHfpProfileConnected(address: String?): Boolean {
         if (!hasConnectPermission()) return false
         return try {
