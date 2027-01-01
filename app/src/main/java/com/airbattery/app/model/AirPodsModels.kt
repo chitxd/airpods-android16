@@ -1,0 +1,133 @@
+package com.airbattery.app.model
+
+enum class AirPodsModel(
+    val modelId: Int,
+    val displayName: String,
+    val shortName: String
+) {
+    AIRPODS_PRO_1(0x0E20, "AirPods Pro (Gen 1)", "AirPods Pro"),
+    AIRPODS_1(0x0220, "AirPods (Gen 1)", "AirPods 1"),
+    AIRPODS_2(0x0F20, "AirPods (Gen 2)", "AirPods 2"),
+    AIRPODS_3(0x1320, "AirPods (Gen 3)", "AirPods 3"),
+    AIRPODS_PRO_2_LIGHTNING(0x1420, "AirPods Pro 2 (Lightning)", "AirPods Pro 2"),
+    AIRPODS_PRO_2_USBC(0x2420, "AirPods Pro 2 (USB-C)", "AirPods Pro 2"),
+    AIRPODS_4(0x1920, "AirPods 4", "AirPods 4"),
+    AIRPODS_4_ANC(0x1B20, "AirPods 4 (ANC)", "AirPods 4 ANC"),
+    AIRPODS_MAX(0x0A20, "AirPods Max (Lightning)", "AirPods Max"),
+    AIRPODS_MAX_USBC(0x1F20, "AirPods Max (USB-C)", "AirPods Max"),
+    UNKNOWN(-1, "AirPods (không xác định)", "AirPods");
+
+    companion object {
+        fun fromModelId(modelId: Int): AirPodsModel {
+            return entries.firstOrNull { it.modelId == modelId } ?: UNKNOWN
+        }
+    }
+}
+
+data class PodBattery(
+    val levelPercent: Int?,
+    val isCharging: Boolean,
+    val isInEar: Boolean
+)
+
+data class CaseBattery(
+    val levelPercent: Int?,
+    val isCharging: Boolean,
+    val isCached: Boolean = false
+)
+
+data class AirPodsStatus(
+    val model: AirPodsModel,
+    val rawModelId: Int,
+    val left: PodBattery,
+    val right: PodBattery,
+    val caseBattery: CaseBattery,
+    val isFlipped: Boolean,
+    val isLidOpen: Boolean,
+    val rssi: Int,
+    val bleAddress: String?,
+    val timestampMs: Long,
+    val rawHex: String
+)
+
+data class PairedBluetoothDevice(
+    val name: String,
+    val address: String,
+    val isConnected: Boolean,
+    val isLikelyAirPods: Boolean,
+    val hfpBatteryPercent: Int?
+)
+
+enum class ModelFilterMode {
+    ALL_AIRPODS,
+    AIRPODS_PRO_1_ONLY
+}
+
+enum class EarDetectionMode {
+    OFF,
+    PAUSE_ON_ONE_REMOVED,
+    PAUSE_ON_BOTH_REMOVED
+}
+
+enum class RingingSinglePressAction {
+    ANSWER_CALL,
+    REJECT_CALL
+}
+
+enum class CallStateKind {
+    IDLE,
+    RINGING,
+    OFFHOOK
+}
+
+enum class FinderChannel {
+    LEFT,
+    RIGHT,
+    BOTH
+}
+
+data class FeatureSettings(
+    val lidPopupEnabled: Boolean = true,
+    val earDetectionMode: EarDetectionMode = EarDetectionMode.PAUSE_ON_ONE_REMOVED,
+    val announceNotificationsEnabled: Boolean = false,
+    val announceOnlyWhenInEar: Boolean = true,
+    val autoRouteCallAudio: Boolean = true,
+    val stemButtonCallControl: Boolean = true,
+    val ringingSinglePressAction: RingingSinglePressAction = RingingSinglePressAction.ANSWER_CALL,
+    val announceCallerEnabled: Boolean = true
+)
+
+data class AirPodsUiState(
+    val hasBluetoothPermissions: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val hasOverlayPermission: Boolean = false,
+    val hasNotificationListenerAccess: Boolean = false,
+    val hasPhonePermissions: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val pairedDevices: List<PairedBluetoothDevice> = emptyList(),
+    val selectedDeviceAddress: String? = null,
+    val activeStatus: AirPodsStatus? = null,
+    val hfpFallbackBattery: Int? = null,
+    val isHfpCallProfileConnected: Boolean = false,
+    val callState: CallStateKind = CallStateKind.IDLE,
+    val isCallAudioRoutedToAirPods: Boolean = false,
+    val lastCallActionNote: String? = null,
+    val activeFinderChannel: FinderChannel? = null,
+    val smoothedRssi: Int? = null,
+    val proximityPercent: Int = 0,
+    val proximityLabel: String = "Chưa có tín hiệu",
+    val isScanning: Boolean = false,
+    val isServiceRunning: Boolean = false,
+    val modelFilter: ModelFilterMode = ModelFilterMode.ALL_AIRPODS,
+    val minRssi: Int = -75,
+    val features: FeatureSettings = FeatureSettings(),
+    val errorMessage: String? = null
+) {
+    val selectedOrConnectedAirPods: PairedBluetoothDevice?
+        get() = pairedDevices.firstOrNull { it.address == selectedDeviceAddress }
+            ?: pairedDevices.firstOrNull { it.isConnected && it.isLikelyAirPods }
+            ?: pairedDevices.firstOrNull { it.isLikelyAirPods }
+
+    val isClassicConnected: Boolean
+        get() = selectedOrConnectedAirPods?.isConnected == true
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Case silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,34C27.37,34 22,39.37 22,46V64C22,70.63 27.37,76 34,76H74C80.63,76 86,70.63 86,64V46C86,39.37 80.63,34 74,34H34Z" />
+    <!-- Lid seam -->
+    <path
+        android:fillColor="#FFD5E3F5"
+        android:pathData="M22,47H86V49.5H22Z" />
+    <!-- Battery charge LED -->
+    <path
+        android:fillColor="#FF22C55E"
+        android:pathData="M54,59m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+    <!-- Subtle stem detail -->
+    <path
+        android:fillColor="#FFCBD5E1"
+        android:pathData="M43,47H65V51C65,52.1 64.1,53 63,53H45C43.9,53 43,52.1 43,51V47Z" />
+</vector>

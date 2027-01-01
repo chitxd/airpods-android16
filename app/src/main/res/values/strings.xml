@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AirPods Battery</string>
+    <string name="notif_channel_name">Trạng thái pin AirPods</string>
+    <string name="notif_channel_description">Hiển thị mức pin tai trái, tai phải và hộp sạc AirPods theo thời gian thực.</string>
+    <string name="notif_action_stop">Dừng</string>
+    <string name="notif_waiting_title">Đang theo dõi AirPods</string>
+    <string name="notif_waiting_text">Mở nắp hộp sạc gần điện thoại để cập nhật pin.</string>
+    <string name="qs_tile_label">AirPods</string>
+    <string name="notif_listener_label">Đọc thông báo &amp; Cuộc gọi AirPods</string>
+    <string name="widget_description">Hiển thị mức pin Tai trái, Tai phải và Hộp sạc AirPods trên màn hình chính.</string>
+</resources>

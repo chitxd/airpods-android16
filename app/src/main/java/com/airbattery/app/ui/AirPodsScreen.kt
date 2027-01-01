@@ -1,0 +1,1570 @@
+package com.airbattery.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothDisabled
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocationSearching
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.airbattery.app.model.AirPodsStatus
+import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.CallStateKind
+import com.airbattery.app.model.EarDetectionMode
+import com.airbattery.app.model.FinderChannel
+import com.airbattery.app.model.ModelFilterMode
+import com.airbattery.app.model.PairedBluetoothDevice
+import com.airbattery.app.model.RingingSinglePressAction
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    BATTERY("Pin", Icons.Rounded.Headphones),
+    FEATURES("Tính năng", Icons.Rounded.AutoAwesome),
+    CALLS("Cuộc gọi", Icons.Rounded.Call),
+    FINDER("Tìm", Icons.Rounded.LocationSearching)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AirPodsScreen(
+    uiState: AirPodsUiState,
+    onRequestBluetoothPermissions: () -> Unit,
+    onRequestPhonePermissions: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectDevice: (String?) -> Unit,
+    onToggleService: (Boolean) -> Unit,
+    onLidPopupToggle: (Boolean) -> Unit,
+    onShowPopupPreview: () -> Unit,
+    onEarDetectionModeChange: (EarDetectionMode) -> Unit,
+    onAnnounceNotificationsToggle: (Boolean) -> Unit,
+    onAnnounceOnlyInEarToggle: (Boolean) -> Unit,
+    onSpeakTest: () -> Unit,
+    onAutoRouteCallToggle: (Boolean) -> Unit,
+    onStemButtonCallToggle: (Boolean) -> Unit,
+    onRingingSingleActionChange: (RingingSinglePressAction) -> Unit,
+    onAnnounceCallerToggle: (Boolean) -> Unit,
+    onRunHfpTest: () -> Unit,
+    onManualCallAction: (Boolean) -> Unit,
+    onStartFinder: (FinderChannel) -> Unit,
+    onStopFinder: () -> Unit,
+    onFilterChange: (ModelFilterMode) -> Unit,
+    onMinRssiChange: (Int) -> Unit,
+    onClearCache: () -> Unit
+) {
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var showDevicePicker by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    val tabs = AppTab.entries
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "AirPods Companion",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when {
+                                !uiState.hasBluetoothPermissions -> "Cần cấp quyền Bluetooth"
+                                !uiState.isBluetoothEnabled -> "Bluetooth đang tắt"
+                                uiState.isScanning -> "Đang lắng nghe tín hiệu BLE…"
+                                else -> "Sẵn sàng"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefresh) {
+                        Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Làm mới")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEachIndexed { index, tab ->
+                    NavigationBarItem(
+                        selected = selectedTabIndex == index,
+                        onClick = { selectedTabIndex = index },
+                        icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        when (tabs[selectedTabIndex]) {
+            AppTab.BATTERY -> BatteryTabContent(
+                uiState = uiState,
+                innerPadding = innerPadding,
+                showDiagnostics = showDiagnostics,
+                onToggleDiagnostics = { showDiagnostics = !showDiagnostics },
+                onRequestPermissions = onRequestBluetoothPermissions,
+                onOpenAppSettings = onOpenAppSettings,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onPickDevice = { showDevicePicker = true },
+                onShowPopupPreview = onShowPopupPreview,
+                onClearCache = onClearCache
+            )
+
+            AppTab.FEATURES -> FeaturesTabContent(
+                uiState = uiState,
+                innerPadding = innerPadding,
+                onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
+                onToggleService = onToggleService,
+                onLidPopupToggle = onLidPopupToggle,
+                onShowPopupPreview = onShowPopupPreview,
+                onEarDetectionModeChange = onEarDetectionModeChange,
+                onAnnounceNotificationsToggle = onAnnounceNotificationsToggle,
+                onAnnounceOnlyInEarToggle = onAnnounceOnlyInEarToggle,
+                onSpeakTest = onSpeakTest
+            )
+
+            AppTab.CALLS -> CallsTabContent(
+                uiState = uiState,
+                innerPadding = innerPadding,
+                onRequestPhonePermissions = onRequestPhonePermissions,
+                onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onAutoRouteCallToggle = onAutoRouteCallToggle,
+                onStemButtonCallToggle = onStemButtonCallToggle,
+                onRingingSingleActionChange = onRingingSingleActionChange,
+                onAnnounceCallerToggle = onAnnounceCallerToggle,
+                onRunHfpTest = onRunHfpTest,
+                onManualCallAction = onManualCallAction
+            )
+
+            AppTab.FINDER -> FinderTabContent(
+                uiState = uiState,
+                innerPadding = innerPadding,
+                onStartFinder = onStartFinder,
+                onStopFinder = onStopFinder,
+                onFilterChange = onFilterChange,
+                onMinRssiChange = onMinRssiChange,
+                onPickDevice = { showDevicePicker = true }
+            )
+        }
+    }
+
+    if (showDevicePicker) {
+        PairedDevicePickerDialog(
+            devices = uiState.pairedDevices,
+            selectedAddress = uiState.selectedDeviceAddress,
+            onSelect = { address ->
+                onSelectDevice(address)
+                showDevicePicker = false
+            },
+            onDismiss = { showDevicePicker = false }
+        )
+    }
+}
+
+@Composable
+private fun BatteryTabContent(
+    uiState: AirPodsUiState,
+    innerPadding: PaddingValues,
+    showDiagnostics: Boolean,
+    onToggleDiagnostics: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onPickDevice: () -> Unit,
+    onShowPopupPreview: () -> Unit,
+    onClearCache: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!uiState.hasBluetoothPermissions) {
+            item {
+                PermissionBannerCard(
+                    title = "Cần cấp quyền Thiết bị lân cận",
+                    body = "Android 16 yêu cầu quyền BLUETOOTH_SCAN và BLUETOOTH_CONNECT (không cần vị trí) để phát hiện AirPods và đọc pin BLE.",
+                    onRequest = onRequestPermissions,
+                    onOpenSettings = onOpenAppSettings
+                )
+            }
+        }
+
+        if (uiState.hasBluetoothPermissions && !uiState.isBluetoothEnabled) {
+            item {
+                BluetoothOffCard(onOpenBluetoothSettings = onOpenBluetoothSettings)
+            }
+        }
+
+        uiState.errorMessage?.let { error ->
+            item { ErrorCard(message = error) }
+        }
+
+        item {
+            DeviceHeaderCard(uiState = uiState, onPickDevice = onPickDevice)
+        }
+
+        item {
+            BatteryGrid(
+                status = uiState.activeStatus,
+                hfpFallbackBattery = uiState.hfpFallbackBattery
+            )
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onShowPopupPreview,
+                enabled = uiState.hasOverlayPermission,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (uiState.hasOverlayPermission) "Xem thử Popup mở nắp kiểu iPhone"
+                    else "Cấp quyền Hiển thị trên ứng dụng khác ở tab Tính năng"
+                )
+            }
+        }
+
+        item {
+            DiagnosticsCard(
+                status = uiState.activeStatus,
+                expanded = showDiagnostics,
+                onToggleExpanded = onToggleDiagnostics,
+                onClearCache = onClearCache
+            )
+        }
+
+        item { UsageTipCard() }
+    }
+}
+
+@Composable
+private fun FeaturesTabContent(
+    uiState: AirPodsUiState,
+    innerPadding: PaddingValues,
+    onRequestBluetoothPermissions: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onToggleService: (Boolean) -> Unit,
+    onLidPopupToggle: (Boolean) -> Unit,
+    onShowPopupPreview: () -> Unit,
+    onEarDetectionModeChange: (EarDetectionMode) -> Unit,
+    onAnnounceNotificationsToggle: (Boolean) -> Unit,
+    onAnnounceOnlyInEarToggle: (Boolean) -> Unit,
+    onSpeakTest: () -> Unit
+) {
+    val features = uiState.features
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. iPhone-style Popup Overlay
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.Layers,
+                title = "Popup mở nắp kiểu iPhone",
+                subtitle = "Tự động hiện thẻ pin nổi khi mở nắp hộp sạc hoặc vừa kết nối AirPods."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (uiState.hasOverlayPermission) "Đã cấp quyền hiển thị nổi"
+                        else "Chưa cấp quyền hiển thị trên ứng dụng khác",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (uiState.hasOverlayPermission) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = features.lidPopupEnabled, onCheckedChange = onLidPopupToggle)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!uiState.hasOverlayPermission) {
+                        Button(onClick = onOpenOverlaySettings) {
+                            Text("Cấp quyền nổi")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onShowPopupPreview,
+                        enabled = uiState.hasOverlayPermission
+                    ) {
+                        Text("Xem thử Popup")
+                    }
+                }
+            }
+        }
+
+        // 2. Automatic Ear Detection
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.Hearing,
+                title = "Tự dừng / phát khi tháo tai nghe",
+                subtitle = "Đọc cảm biến trong tai từ AirPods để tự động Tạm dừng nhạc khi tháo ra và Phát tiếp khi đeo lại."
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = features.earDetectionMode == EarDetectionMode.OFF,
+                            onClick = { onEarDetectionModeChange(EarDetectionMode.OFF) },
+                            label = { Text("Tắt") }
+                        )
+                        FilterChip(
+                            selected = features.earDetectionMode == EarDetectionMode.PAUSE_ON_ONE_REMOVED,
+                            onClick = { onEarDetectionModeChange(EarDetectionMode.PAUSE_ON_ONE_REMOVED) },
+                            label = { Text("Tháo 1 tai") }
+                        )
+                        FilterChip(
+                            selected = features.earDetectionMode == EarDetectionMode.PAUSE_ON_BOTH_REMOVED,
+                            onClick = { onEarDetectionModeChange(EarDetectionMode.PAUSE_ON_BOTH_REMOVED) },
+                            label = { Text("Tháo 2 tai") }
+                        )
+                    }
+                    Text(
+                        text = "Tự động bỏ qua khi đang gọi điện để không làm gián đoạn cuộc gọi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 3. Announce Notifications (Siri-like TTS)
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "Đọc thông báo qua tai nghe",
+                subtitle = "Đọc tin nhắn và thông báo mới bằng giọng nói tiếng Việt khi đeo AirPods (tự giảm âm lượng nhạc khi đọc)."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (uiState.hasNotificationListenerAccess) "Đã bật Truy cập thông báo"
+                        else "Cần bật Truy cập thông báo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (uiState.hasNotificationListenerAccess) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = features.announceNotificationsEnabled,
+                        onCheckedChange = onAnnounceNotificationsToggle
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Chỉ đọc khi đang đeo tai nghe", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = features.announceOnlyWhenInEar,
+                        onCheckedChange = onAnnounceOnlyInEarToggle
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!uiState.hasNotificationListenerAccess) {
+                        Button(onClick = onOpenNotificationListenerSettings) {
+                            Text("Bật truy cập TB")
+                        }
+                    }
+                    OutlinedButton(onClick = onSpeakTest) {
+                        Icon(imageVector = Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Đọc thử")
+                    }
+                }
+            }
+        }
+
+        // 4. Background Notification Monitor
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.NotificationsActive,
+                title = "Theo dõi nền & thanh thông báo",
+                subtitle = "Hiển thị % pin liên tục trên thanh thông báo (Android 16 connectedDevice Foreground Service)."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (uiState.isServiceRunning) "Đang chạy nền" else "Đang tắt",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Switch(
+                        checked = uiState.isServiceRunning,
+                        enabled = uiState.hasBluetoothPermissions,
+                        onCheckedChange = onToggleService
+                    )
+                }
+                if (uiState.hasBluetoothPermissions && !uiState.hasNotificationPermission) {
+                    TextButton(onClick = onRequestBluetoothPermissions) {
+                        Text("Cấp quyền Thông báo để hiện trên thanh trạng thái")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallsTabContent(
+    uiState: AirPodsUiState,
+    innerPadding: PaddingValues,
+    onRequestPhonePermissions: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onAutoRouteCallToggle: (Boolean) -> Unit,
+    onStemButtonCallToggle: (Boolean) -> Unit,
+    onRingingSingleActionChange: (RingingSinglePressAction) -> Unit,
+    onAnnounceCallerToggle: (Boolean) -> Unit,
+    onRunHfpTest: () -> Unit,
+    onManualCallAction: (Boolean) -> Unit
+) {
+    val features = uiState.features
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!uiState.hasPhonePermissions) {
+            item {
+                PermissionBannerCard(
+                    title = "Cần cấp quyền Điện thoại",
+                    body = "Để theo dõi cuộc gọi đến và nhận/từ chối/kết thúc cuộc gọi bằng nút bóp 2 bên tai nghe, hãy cấp quyền READ_PHONE_STATE và ANSWER_PHONE_CALLS.",
+                    onRequest = onRequestPhonePermissions,
+                    onOpenSettings = null
+                )
+            }
+        }
+
+        // HFP Voice Call Status Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                )
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneInTalk,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nghe gọi qua AirPods (HFP)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = when {
+                                    uiState.isHfpCallProfileConnected -> "Loa thoại & Mic AirPods đang sẵn sàng"
+                                    else -> "Chưa thấy cấu hình Cuộc gọi (HFP) kết nối"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val callText = when (uiState.callState) {
+                        CallStateKind.IDLE -> "Trạng thái: Đang rảnh"
+                        CallStateKind.RINGING -> "Trạng thái: Có cuộc gọi đến!"
+                        CallStateKind.OFFHOOK -> "Trạng thái: Đang trong cuộc gọi"
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill(text = callText, active = uiState.callState != CallStateKind.IDLE)
+                        if (uiState.isCallAudioRoutedToAirPods) {
+                            StatusPill(text = "Đã chuyển tiếng", active = true)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onRunHfpTest) {
+                            Icon(imageVector = Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Thử loa thoại")
+                        }
+                        if (!uiState.isHfpCallProfileConnected) {
+                            OutlinedButton(onClick = onOpenBluetoothSettings) {
+                                Text("Mở Bluetooth")
+                            }
+                        }
+                    }
+
+                    uiState.lastCallActionNote?.let { note ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        // Auto-routing & Caller announcement
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.Call,
+                title = "Tự động chuyển âm thanh cuộc gọi",
+                subtitle = "Tự chuyển loa thoại & mic sang AirPods khi có cuộc gọi đến hoặc đang gọi (API Android 16 setCommunicationDevice)."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Tự chuyển sang AirPods", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = features.autoRouteCallAudio, onCheckedChange = onAutoRouteCallToggle)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Đọc tên người gọi đến", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = features.announceCallerEnabled, onCheckedChange = onAnnounceCallerToggle)
+                }
+                if (!uiState.hasNotificationListenerAccess) {
+                    TextButton(onClick = onOpenNotificationListenerSettings) {
+                        Text("Bật Truy cập thông báo để đọc tên người gọi & hỗ trợ Zalo/Messenger")
+                    }
+                }
+            }
+        }
+
+        // Stem Button Call Control (Both Left & Right earbuds)
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.Headphones,
+                title = "Tắt / từ chối cuộc gọi bằng nút 2 bên tai",
+                subtitle = "Bắt sự kiện bóp thân tai nghe trái hoặc phải qua MediaSession + hỗ trợ cả cuộc gọi thường và Zalo/Messenger/WhatsApp/Telegram."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Bật điều khiển cuộc gọi 2 bên tai", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = features.stemButtonCallControl, onCheckedChange = onStemButtonCallToggle)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Khi có cuộc gọi đến, bóp 1 lần:",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = features.ringingSinglePressAction == RingingSinglePressAction.ANSWER_CALL,
+                        onClick = { onRingingSingleActionChange(RingingSinglePressAction.ANSWER_CALL) },
+                        label = { Text("Nhận cuộc gọi") }
+                    )
+                    FilterChip(
+                        selected = features.ringingSinglePressAction == RingingSinglePressAction.REJECT_CALL,
+                        onClick = { onRingingSingleActionChange(RingingSinglePressAction.REJECT_CALL) },
+                        label = { Text("Từ chối ngay") }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "• Bóp 1 lần (đang gọi): Kết thúc cuộc gọi\n" +
+                        "• Bóp 2 lần (có cuộc gọi đến): Từ chối cuộc gọi\n" +
+                        "• Hoạt động trên cả tai Trái lẫn tai Phải",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onManualCallAction(true) }) {
+                        Icon(imageVector = Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thử Nhận")
+                    }
+                    OutlinedButton(
+                        onClick = { onManualCallAction(false) },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Icon(imageVector = Icons.Rounded.CallEnd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thử Tắt/Từ chối")
+                    }
+                }
+            }
+        }
+
+        // Honest Android 16 note
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Lưu ý Android 16: Khi bạn kết nối AirPods, hệ thống Android vốn đã hỗ trợ bóp thân tai nghe trái/phải chuẩn HFP cho cuộc gọi thường (bóp 1 lần nhận/kết thúc, bóp 2 lần từ chối). Phần mềm này bổ sung tự chuyển loa thoại, đọc tên người gọi và nhấn nút Nhận/Từ chối cho cả ứng dụng VoIP (Zalo, Messenger, WhatsApp) thông qua quyền Truy cập thông báo. Một số ROM hãng có thể hạn chế lệnh ngắt cuộc gọi Telecom từ app bên thứ ba.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinderTabContent(
+    uiState: AirPodsUiState,
+    innerPadding: PaddingValues,
+    onStartFinder: (FinderChannel) -> Unit,
+    onStopFinder: () -> Unit,
+    onFilterChange: (ModelFilterMode) -> Unit,
+    onMinRssiChange: (Int) -> Unit,
+    onPickDevice: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // BLE Proximity Radar
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationSearching,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Radar khoảng cách BLE",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = uiState.proximityLabel,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = uiState.smoothedRssi?.let { "Tín hiệu làm mượt: $it dBm (độ gần ${uiState.proximityPercent}%)" }
+                            ?: "Chưa nhận được gói tin BLE từ AirPods",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { uiState.proximityPercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp)),
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+
+        // Play Finding Sound (L / R / Both)
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.VolumeUp,
+                title = "Phát âm thanh tìm AirPods",
+                subtitle = "Phát tiếng bíp tần số cao riêng biệt từng bên để tìm tai nghe bị rơi. Vui lòng tháo tai nghe khỏi tai trước khi bấm!"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FinderChannelButton(
+                        label = "Tai trái",
+                        active = uiState.activeFinderChannel == FinderChannel.LEFT,
+                        onClick = { onStartFinder(FinderChannel.LEFT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FinderChannelButton(
+                        label = "Tai phải",
+                        active = uiState.activeFinderChannel == FinderChannel.RIGHT,
+                        onClick = { onStartFinder(FinderChannel.RIGHT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FinderChannelButton(
+                        label = "Cả 2 tai",
+                        active = uiState.activeFinderChannel == FinderChannel.BOTH,
+                        onClick = { onStartFinder(FinderChannel.BOTH) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (uiState.activeFinderChannel != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onStopFinder,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Icon(imageVector = Icons.Rounded.Stop, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Dừng âm thanh tìm kiếm")
+                    }
+                }
+            }
+        }
+
+        // BLE Filter & Device Selection
+        item {
+            FilterAndSensitivityCard(
+                modelFilter = uiState.modelFilter,
+                minRssi = uiState.minRssi,
+                onFilterChange = onFilterChange,
+                onMinRssiChange = onMinRssiChange
+            )
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onPickDevice,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = Icons.Rounded.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Chọn thiết bị Bluetooth đã ghép nối")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinderChannelButton(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (active) {
+        Button(onClick = onClick, modifier = modifier) {
+            Text(label, maxLines = 1)
+        }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = modifier) {
+            Text(label, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun FeatureCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PermissionBannerCard(
+    title: String,
+    body: String,
+    onRequest: () -> Unit,
+    onOpenSettings: (() -> Unit)?
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.BluetoothDisabled,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRequest) {
+                    Text("Cấp quyền")
+                }
+                if (onOpenSettings != null) {
+                    OutlinedButton(onClick = onOpenSettings) {
+                        Icon(imageVector = Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cài đặt")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BluetoothOffCard(onOpenBluetoothSettings: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Bluetooth đang tắt",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Hãy bật Bluetooth và kết nối AirPods Pro của bạn.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Button(onClick = onOpenBluetoothSettings) {
+                Text("Mở Bluetooth")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceHeaderCard(
+    uiState: AirPodsUiState,
+    onPickDevice: () -> Unit
+) {
+    val paired = uiState.selectedOrConnectedAirPods
+    val status = uiState.activeStatus
+    val displayName = paired?.name ?: status?.model?.displayName ?: "Chưa chọn AirPods"
+    val modelSubtitle = status?.model?.displayName ?: if (paired != null) {
+        paired.address
+    } else {
+        "Kết nối AirPods qua Bluetooth rồi mở nắp hộp sạc"
+    }
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Headphones,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = modelSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = if (uiState.isClassicConnected) "Đã kết nối BT" else "Chưa kết nối BT",
+                        active = uiState.isClassicConnected
+                    )
+                    if (status != null) {
+                        StatusPill(
+                            text = if (status.isLidOpen) "Nắp mở" else "Nắp đóng",
+                            active = status.isLidOpen
+                        )
+                    }
+                }
+                TextButton(onClick = onPickDevice) {
+                    Text("Chọn thiết bị")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, active: Boolean) {
+    val bg = if (active) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.10f)
+    }
+    val fg = if (active) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+    }
+    Surface(color = bg, shape = RoundedCornerShape(50)) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = fg
+        )
+    }
+}
+
+@Composable
+private fun BatteryGrid(
+    status: AirPodsStatus?,
+    hfpFallbackBattery: Int?
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            BatteryItemCard(
+                title = "Tai trái",
+                levelPercent = status?.left?.levelPercent,
+                isCharging = status?.left?.isCharging == true,
+                isInEar = status?.left?.isInEar == true,
+                isCached = false,
+                modifier = Modifier.weight(1f)
+            )
+            BatteryItemCard(
+                title = "Tai phải",
+                levelPercent = status?.right?.levelPercent,
+                isCharging = status?.right?.isCharging == true,
+                isInEar = status?.right?.isInEar == true,
+                isCached = false,
+                modifier = Modifier.weight(1f)
+            )
+            BatteryItemCard(
+                title = "Hộp sạc",
+                levelPercent = status?.caseBattery?.levelPercent,
+                isCharging = status?.caseBattery?.isCharging == true,
+                isInEar = false,
+                isCached = status?.caseBattery?.isCached == true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (status == null && hfpFallbackBattery != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bluetooth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pin chung qua Bluetooth HFP: $hfpFallbackBattery% (Mở nắp hộp gần điện thoại để đọc riêng L / R / Hộp sạc)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryItemCard(
+    title: String,
+    levelPercent: Int?,
+    isCharging: Boolean,
+    isInEar: Boolean,
+    isCached: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val barColor = when {
+        levelPercent == null -> MaterialTheme.colorScheme.outlineVariant
+        isCharging -> Color(0xFF2E7D32)
+        levelPercent <= 20 -> Color(0xFFD32F2F)
+        levelPercent <= 40 -> Color(0xFFED6C02)
+        else -> Color(0xFF2E7D32)
+    }
+
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                contentDescription = null,
+                tint = barColor,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = levelPercent?.let { "$it%" } ?: "--",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (levelPercent ?: 0).coerceIn(0, 100) / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = barColor,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                strokeCap = StrokeCap.Round
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when {
+                isCharging -> BadgeRow(icon = Icons.Rounded.Bolt, label = "Đang sạc", color = Color(0xFF2E7D32))
+                isInEar -> BadgeRow(icon = Icons.Rounded.Hearing, label = "Trong tai", color = MaterialTheme.colorScheme.primary)
+                isCached && levelPercent != null -> Text(
+                    text = "Lưu gần nhất",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                else -> Text(
+                    text = if (levelPercent == null) "Chưa có tín hiệu" else "Sẵn sàng",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadgeRow(icon: ImageVector, label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun FilterAndSensitivityCard(
+    modelFilter: ModelFilterMode,
+    minRssi: Int,
+    onFilterChange: (ModelFilterMode) -> Unit,
+    onMinRssiChange: (Int) -> Unit
+) {
+    FeatureCard(
+        icon = Icons.Rounded.Tune,
+        title = "Bộ lọc tín hiệu BLE",
+        subtitle = "Giảm nhiễu từ AirPods của người bên cạnh bằng cách lọc model và ngưỡng cường độ tín hiệu."
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = modelFilter == ModelFilterMode.ALL_AIRPODS,
+                onClick = { onFilterChange(ModelFilterMode.ALL_AIRPODS) },
+                label = { Text("Tất cả AirPods") }
+            )
+            FilterChip(
+                selected = modelFilter == ModelFilterMode.AIRPODS_PRO_1_ONLY,
+                onClick = { onFilterChange(ModelFilterMode.AIRPODS_PRO_1_ONLY) },
+                label = { Text("Chỉ Pro Gen 1 (0x0E20)") }
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Ngưỡng khoảng cách (RSSI)", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = "$minRssi dBm",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = minRssi.toFloat(),
+            onValueChange = { onMinRssiChange(it.roundToInt()) },
+            valueRange = -90f..-45f,
+            steps = 8
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticsCard(
+    status: AirPodsStatus?,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onClearCache: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        )
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Chẩn đoán gói tin BLE (0x004C)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Thu gọn" else "Mở rộng"
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (status == null) {
+                        Text(
+                            text = "Chưa nhận được gói tin Proximity Pairing (27 byte) từ AirPods.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val modelHex = "0x" + status.rawModelId.toString(16).uppercase().padStart(4, '0')
+                        val timeText = remember(status.timestampMs) {
+                            SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(status.timestampMs))
+                        }
+
+                        DiagnosticLine("Model ID", "$modelHex (${status.model.displayName})")
+                        DiagnosticLine("Cường độ RSSI", "${status.rssi} dBm")
+                        DiagnosticLine("Đảo kênh (isFlipped)", if (status.isFlipped) "Có" else "Không")
+                        DiagnosticLine("Trạng thái nắp hộp", if (status.isLidOpen) "Đang mở" else "Đã đóng")
+                        DiagnosticLine("Địa chỉ BLE ngẫu nhiên", status.bleAddress ?: "Không rõ")
+                        DiagnosticLine("Cập nhật lúc", timeText)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Raw Hex (27 bytes):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = status.rawHex.chunked(2).joinToString(" "),
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = onClearCache) {
+                            Text("Xóa dữ liệu cache")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticLine(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun UsageTipCard() {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        )
+    ) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "Mẹo: Bạn có thể thêm Widget \"AirPods Battery\" ra màn hình chính hoặc thêm ô \"AirPods\" vào Cài đặt nhanh (Quick Settings). AirPods Pro Gen 1 (0x0E20) phát pin hộp sạc khi mở nắp hộp gần điện thoại 2–3 giây. Chế độ Chống ồn (ANC) / Xuyên âm vẫn chuyển trực tiếp bằng thao tác bóp giữ thân tai nghe.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PairedDevicePickerDialog(
+    devices: List<PairedBluetoothDevice>,
+    selectedAddress: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chọn AirPods đã ghép nối") },
+        text = {
+            if (devices.isEmpty()) {
+                Text("Không tìm thấy thiết bị Bluetooth đã ghép nối. Hãy ghép nối AirPods trong Cài đặt Bluetooth trước.")
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(null) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Tự động nhận diện AirPods",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (selectedAddress == null) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    items(devices, key = { it.address }) { device ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(device.address) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = device.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (device.isLikelyAirPods) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(device.address)
+                                        if (device.isConnected) append(" • Đang kết nối")
+                                        if (device.isLikelyAirPods) append(" • Apple/AirPods")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (selectedAddress == device.address) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Đóng") }
+        }
+    )
+}
