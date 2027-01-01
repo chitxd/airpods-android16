@@ -310,13 +310,13 @@ class BluetoothClassicMonitor(
         }
     }
 
-    private fun isLikelyAirPodsDevice(name: String, uuids: Array<ParcelUuid>): Boolean {
+    private fun isLikelyAirPodsDevice(name: String, uuids: Array<out ParcelUuid?>): Boolean {
         val lowerName = name.lowercase()
         if (lowerName.contains("airpod") || lowerName.contains("beats")) {
             return true
         }
         return uuids.any { parcelUuid ->
-            val uuid = parcelUuid.uuid
+            val uuid = parcelUuid?.uuid
             uuid == APPLE_AIRPODS_UUID_1 || uuid == APPLE_AIRPODS_UUID_2
         }
     }
