@@ -47,6 +47,16 @@ class AirPodsRepository(context: Context) {
     private val bleScanner = AirPodsBleScanner(
         context = appContext,
         onPacketParsed = ::handleParsedPacket,
+        onRawBleStats = { total, apple, lastHex, lastRssi ->
+            _uiState.update { state ->
+                state.copy(
+                    totalBlePacketsSeen = total,
+                    appleBlePacketsSeen = apple,
+                    lastAppleRawHex = lastHex,
+                    lastAppleRssi = lastRssi
+                )
+            }
+        },
         onScanStateChanged = { scanning, error ->
             _uiState.update { state ->
                 state.copy(
@@ -91,6 +101,8 @@ class AirPodsRepository(context: Context) {
 
     fun refreshState() {
         val hasBtPermissions = classicMonitor.hasAllBluetoothPermissions()
+        val hasLocationPerm = classicMonitor.hasLocationPermission()
+        val locationEnabled = classicMonitor.isLocationEnabled()
         val hasNotifPermission = hasNotificationPermission()
         val hasOverlay = popupOverlayManager.canDrawOverlays()
         val hasNotifListener = isNotificationListenerEnabled()
@@ -102,7 +114,7 @@ class AirPodsRepository(context: Context) {
         }
         callManager.refreshPermissions()
 
-        val pairedDevices = if (hasBtPermissions) {
+        val pairedDevices = if (classicMonitor.hasConnectPermission()) {
             classicMonitor.getPairedDevices()
         } else {
             emptyList()
@@ -124,6 +136,8 @@ class AirPodsRepository(context: Context) {
 
             state.copy(
                 hasBluetoothPermissions = hasBtPermissions,
+                hasLocationPermission = hasLocationPerm,
+                isLocationEnabled = locationEnabled,
                 hasNotificationPermission = hasNotifPermission,
                 hasOverlayPermission = hasOverlay,
                 hasNotificationListenerAccess = hasNotifListener,
@@ -209,13 +223,18 @@ class AirPodsRepository(context: Context) {
         earDetectionController.reset()
         lidPopupTrigger.reset()
         rssiEstimator.reset()
+        bleScanner.resetStats()
         val updated = _uiState.updateAndGetCompat {
             it.copy(
                 activeStatus = null,
                 errorMessage = null,
                 smoothedRssi = null,
                 proximityPercent = 0,
-                proximityLabel = "Chưa có tín hiệu"
+                proximityLabel = "Chưa có tín hiệu",
+                totalBlePacketsSeen = 0,
+                appleBlePacketsSeen = 0,
+                lastAppleRawHex = null,
+                lastAppleRssi = null
             )
         }
         AirPodsBatteryWidgetProvider.updateAll(appContext, updated)
@@ -383,6 +402,6 @@ class AirPodsRepository(context: Context) {
         private const val KEY_STEM_CALL_CONTROL = "stem_button_call_control"
         private const val KEY_RINGING_SINGLE_ACTION = "ringing_single_press_action"
         private const val KEY_ANNOUNCE_CALLER = "announce_caller_enabled"
-        private const val DEFAULT_MIN_RSSI = -75
+        private const val DEFAULT_MIN_RSSI = -85
     }
 }

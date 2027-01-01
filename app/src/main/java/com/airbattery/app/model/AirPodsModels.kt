@@ -99,6 +99,8 @@ data class FeatureSettings(
 
 data class AirPodsUiState(
     val hasBluetoothPermissions: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val isLocationEnabled: Boolean = true,
     val hasNotificationPermission: Boolean = true,
     val hasOverlayPermission: Boolean = false,
     val hasNotificationListenerAccess: Boolean = false,
@@ -116,10 +118,14 @@ data class AirPodsUiState(
     val smoothedRssi: Int? = null,
     val proximityPercent: Int = 0,
     val proximityLabel: String = "Chưa có tín hiệu",
+    val totalBlePacketsSeen: Int = 0,
+    val appleBlePacketsSeen: Int = 0,
+    val lastAppleRawHex: String? = null,
+    val lastAppleRssi: Int? = null,
     val isScanning: Boolean = false,
     val isServiceRunning: Boolean = false,
     val modelFilter: ModelFilterMode = ModelFilterMode.ALL_AIRPODS,
-    val minRssi: Int = -75,
+    val minRssi: Int = -85,
     val features: FeatureSettings = FeatureSettings(),
     val errorMessage: String? = null
 ) {

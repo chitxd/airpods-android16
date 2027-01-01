@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Android 12+ (including Android 16 / API 36) Bluetooth permissions -->
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
+    <!-- Android 12+ (including Android 16 / API 36) Bluetooth permissions.
+         NOTE: Do NOT add neverForLocation, because Android strips Apple 0x004C
+         Continuity/Proximity Pairing BLE beacons when that flag is set. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Required on Android 8–16 to receive Apple 0x004C BLE beacons -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Notification & Foreground Service permissions (Android 13–16) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -24,9 +28,6 @@
         android:maxSdkVersion="30" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
-        android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
 
     <uses-feature

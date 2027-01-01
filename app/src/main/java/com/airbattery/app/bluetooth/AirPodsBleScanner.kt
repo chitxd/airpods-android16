@@ -15,12 +15,22 @@ import androidx.core.content.ContextCompat
 import com.airbattery.app.model.AirPodsStatus
 
 /**
- * Hardware-filtered BLE scanner listening exclusively for Apple Continuity
- * Proximity Pairing packets (manufacturer ID 0x004C, header 0x07 0x19).
+ * Aggressive BLE scanner for Apple Continuity Proximity Pairing packets (manufacturer ID 0x004C).
+ *
+ * - Foreground (lowLatency = true): Uses an empty ScanFilter list and filters in Kotlin so
+ *   OEM chipsets (Xiaomi HyperOS / Qualcomm / MediaTek) never silently drop Apple 0x004C beacons.
+ * - Background (lowLatency = false): Uses a permissive 0x004C-only manufacturer filter so
+ *   Android 16 permits screen-off scanning while still accepting multi-TLV payloads.
  */
 class AirPodsBleScanner(
     private val context: Context,
     private val onPacketParsed: (AirPodsStatus) -> Unit,
+    private val onRawBleStats: (
+        totalPackets: Int,
+        applePackets: Int,
+        lastAppleHex: String?,
+        lastAppleRssi: Int?
+    ) -> Unit,
     private val onScanStateChanged: (isScanning: Boolean, errorMessage: String?) -> Unit
 ) {
     private val bluetoothManager: BluetoothManager? =
@@ -28,6 +38,12 @@ class AirPodsBleScanner(
 
     private var activeScanner: BluetoothLeScanner? = null
     private var currentLowLatency: Boolean? = null
+    private var totalPacketsSeen: Int = 0
+    private var applePacketsSeen: Int = 0
+    private var lastAppleHex: String? = null
+    private var lastAppleRssi: Int? = null
+    private var lastStatsEmitMs: Long = 0L
+
     var isScanning: Boolean = false
         private set
 
@@ -50,25 +66,42 @@ class AirPodsBleScanner(
     }
 
     private fun handleResult(result: ScanResult) {
+        totalPacketsSeen += 1
+        val now = System.currentTimeMillis()
+
         val data = result.scanRecord
             ?.getManufacturerSpecificData(AirPodsPacketParser.APPLE_MANUFACTURER_ID)
-            ?: return
 
-        val address = runCatching { result.device?.address }.getOrNull()
-        val parsed = AirPodsPacketParser.parse(
-            manufacturerData = data,
-            rssi = result.rssi,
-            bleAddress = address,
-            timestampMs = System.currentTimeMillis()
-        ) ?: return
+        if (data != null) {
+            applePacketsSeen += 1
+            lastAppleHex = AirPodsPacketParser.toHexString(data)
+            lastAppleRssi = result.rssi
+            onRawBleStats(totalPacketsSeen, applePacketsSeen, lastAppleHex, lastAppleRssi)
+            lastStatsEmitMs = now
 
-        onPacketParsed(parsed)
+            val address = runCatching { result.device?.address }.getOrNull()
+            val parsed = AirPodsPacketParser.parse(
+                manufacturerData = data,
+                rssi = result.rssi,
+                bleAddress = address,
+                timestampMs = now
+            )
+            if (parsed != null) {
+                onPacketParsed(parsed)
+            }
+        } else if (now - lastStatsEmitMs >= STATS_THROTTLE_MS) {
+            lastStatsEmitMs = now
+            onRawBleStats(totalPacketsSeen, applePacketsSeen, lastAppleHex, lastAppleRssi)
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun start(lowLatency: Boolean): Boolean {
-        if (!hasScanPermission()) {
-            onScanStateChanged(false, "Chưa cấp quyền quét Bluetooth.")
+        if (!hasRequiredScanPermissions()) {
+            onScanStateChanged(
+                false,
+                "Cần cấp cả quyền Quét Bluetooth và Vị trí chính xác để Android giao gói tin BLE Apple (0x004C)."
+            )
             return false
         }
 
@@ -94,36 +127,44 @@ class AirPodsBleScanner(
             stop()
         }
 
-        val filter = ScanFilter.Builder()
-            .setManufacturerData(
-                AirPodsPacketParser.APPLE_MANUFACTURER_ID,
-                byteArrayOf(
-                    AirPodsPacketParser.PROXIMITY_PAIRING_TYPE.toByte(),
-                    AirPodsPacketParser.PROXIMITY_PAIRING_LENGTH.toByte()
-                ),
-                byteArrayOf(0xFF.toByte(), 0xFF.toByte())
+        val filters = if (lowLatency) {
+            // Foreground: unfiltered scan avoids OEM chipset bugs dropping Apple 0x004C packets
+            emptyList()
+        } else {
+            // Background: permissive Apple company-ID-only filter keeps Android 16 screen-off scan active
+            listOf(
+                ScanFilter.Builder()
+                    .setManufacturerData(
+                        AirPodsPacketParser.APPLE_MANUFACTURER_ID,
+                        ByteArray(0),
+                        ByteArray(0)
+                    )
+                    .build()
             )
-            .build()
+        }
 
         val settings = ScanSettings.Builder()
             .setScanMode(
                 if (lowLatency) ScanSettings.SCAN_MODE_LOW_LATENCY
                 else ScanSettings.SCAN_MODE_BALANCED
             )
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+            .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
             .setReportDelay(0L)
             .build()
 
         return try {
-            scanner.startScan(listOf(filter), settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
             activeScanner = scanner
             isScanning = true
             currentLowLatency = lowLatency
             onScanStateChanged(true, null)
             true
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             isScanning = false
             currentLowLatency = null
-            onScanStateChanged(false, "Thiếu quyền Bluetooth để quét BLE.")
+            onScanStateChanged(false, "Thiếu quyền Bluetooth hoặc Vị trí để quét BLE.")
             false
         } catch (e: IllegalStateException) {
             isScanning = false
@@ -138,7 +179,7 @@ class AirPodsBleScanner(
         val scanner = activeScanner
         if (isScanning && scanner != null) {
             try {
-                if (hasScanPermission()) {
+                if (hasRequiredScanPermissions()) {
                     scanner.stopScan(scanCallback)
                 }
             } catch (_: SecurityException) {
@@ -153,17 +194,28 @@ class AirPodsBleScanner(
         onScanStateChanged(false, null)
     }
 
-    private fun hasScanPermission(): Boolean {
+    fun resetStats() {
+        totalPacketsSeen = 0
+        applePacketsSeen = 0
+        lastAppleHex = null
+        lastAppleRssi = null
+        lastStatsEmitMs = 0L
+    }
+
+    private fun hasRequiredScanPermissions(): Boolean {
+        val hasFineLocation = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFineLocation) return false
+
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.BLUETOOTH_SCAN
             ) == PackageManager.PERMISSION_GRANTED
         } else {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+            true
         }
     }
 
@@ -179,5 +231,9 @@ class AirPodsBleScanner(
         ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY ->
             "Quét quá tần suất cho phép của Android. Vui lòng chờ vài giây rồi thử lại."
         else -> "Không thể quét BLE (mã lỗi $errorCode)."
+    }
+
+    companion object {
+        private const val STATS_THROTTLE_MS = 1_000L
     }
 }

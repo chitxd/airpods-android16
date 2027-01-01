@@ -13,8 +13,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.ParcelUuid
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.airbattery.app.model.PairedBluetoothDevice
@@ -185,18 +187,41 @@ class BluetoothClassicMonitor(
         }
     }
 
+    fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isLocationEnabled(): Boolean {
+        return try {
+            val locationManager = context.getSystemService(LocationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && locationManager != null) {
+                locationManager.isLocationEnabled
+            } else {
+                @Suppress("DEPRECATION")
+                Settings.Secure.getInt(
+                    context.contentResolver,
+                    Settings.Secure.LOCATION_MODE,
+                    Settings.Secure.LOCATION_MODE_OFF
+                ) != Settings.Secure.LOCATION_MODE_OFF
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     fun hasScanPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val btScan = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.BLUETOOTH_SCAN
             ) == PackageManager.PERMISSION_GRANTED
         } else {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+            true
         }
+        return btScan && hasLocationPermission()
     }
 
     fun hasAllBluetoothPermissions(): Boolean = hasConnectPermission() && hasScanPermission()
@@ -237,13 +262,15 @@ class BluetoothClassicMonitor(
                     val isLikelyAirPods = isLikelyAirPodsDevice(name, uuids)
                     val isConnected = connectedAddresses.contains(address) ||
                         isDeviceConnectedViaProxy(address)
+                    val battery = hfpBatteryByAddress[address]
+                        ?: if (isConnected) readCachedBatteryLevel(device) else null
 
                     PairedBluetoothDevice(
                         name = name,
                         address = address,
                         isConnected = isConnected,
                         isLikelyAirPods = isLikelyAirPods,
-                        hfpBatteryPercent = hfpBatteryByAddress[address]
+                        hfpBatteryPercent = battery
                     )
                 }
                 .sortedWith(
@@ -299,6 +326,16 @@ class BluetoothClassicMonitor(
             inA2dp || inHfp
         } catch (_: SecurityException) {
             false
+        }
+    }
+
+    private fun readCachedBatteryLevel(device: BluetoothDevice): Int? {
+        return try {
+            val method = BluetoothDevice::class.java.getMethod("getBatteryLevel")
+            val value = method.invoke(device) as? Int ?: return null
+            if (value in 0..100) value else null
+        } catch (_: Exception) {
+            null
         }
     }
 

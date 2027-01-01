@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationListenerSettings = ::openNotificationListenerSettings,
                     onOpenAppSettings = ::openAppSettings,
                     onOpenBluetoothSettings = ::openBluetoothSettings,
+                    onOpenLocationSettings = ::openLocationSettings,
                     onRefresh = viewModel::refresh,
                     onSelectDevice = viewModel::selectPairedDevice,
                     onToggleService = { enabled ->
@@ -90,9 +91,10 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_SCAN)
                 add(Manifest.permission.BLUETOOTH_CONNECT)
-            } else {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
+            // Required on Android 8–16 so OS does not strip Apple 0x004C BLE beacons.
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -133,5 +135,11 @@ class MainActivity : ComponentActivity() {
 
     private fun openBluetoothSettings() {
         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    private fun openLocationSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
     }
 }

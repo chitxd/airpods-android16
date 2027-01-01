@@ -165,10 +165,64 @@ class AirPodsPacketParserTest {
 
     @Test
     fun parseInvalidPackets_returnsNull() {
-        assertNull(AirPodsPacketParser.parse(ByteArray(10), rssi = -50))
+        assertNull(AirPodsPacketParser.parse(ByteArray(8), rssi = -50))
         assertNull(AirPodsPacketParser.parse(ByteArray(28), rssi = -50))
         assertNull(AirPodsPacketParser.parse(buildPacket(type = 0x06), rssi = -50))
-        assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x18), rssi = -50))
+        assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x05), rssi = -50))
+        assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x20), rssi = -50))
+    }
+
+    @Test
+    fun parseMultiTlv_nearbyInfoBeforeProximityPairing_succeeds() {
+        val nearbyInfo = byteArrayOf(0x10, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05)
+        val pp = buildPacket(modelId = 0x0E20, byte5 = 0x22, byte6 = 0x97, byte7 = 0x46, byte8 = 0x00)
+        val combined = nearbyInfo + pp
+
+        val status = AirPodsPacketParser.parse(combined, rssi = -54)
+        assertNotNull(status)
+        status!!
+        assertEquals(AirPodsModel.AIRPODS_PRO_1, status.model)
+        assertEquals(70, status.left.levelPercent)
+        assertEquals(90, status.right.levelPercent)
+        assertEquals(60, status.caseBattery.levelPercent)
+        assertTrue(status.caseBattery.isCharging)
+    }
+
+    @Test
+    fun parseMultiTlv_trailingBytesAfterProximityPairing_succeeds() {
+        val pp = buildPacket(modelId = 0x0E20, byte5 = 0x20, byte6 = 0x85, byte7 = 0x07, byte8 = 0x00)
+        val trailing = byteArrayOf(0x10, 0x02, 0xAA.toByte(), 0xBB.toByte())
+        val combined = pp + trailing
+
+        val status = AirPodsPacketParser.parse(combined, rssi = -57)
+        assertNotNull(status)
+        status!!
+        assertEquals(50, status.left.levelPercent)
+        assertEquals(80, status.right.levelPercent)
+        assertEquals(70, status.caseBattery.levelPercent)
+    }
+
+    @Test
+    fun parseShorterProximityPairingVariant_succeeds() {
+        // 0x07 0x13 (remaining length 19 => 21-byte TLV)
+        val shortPacket = ByteArray(21)
+        shortPacket[0] = 0x07
+        shortPacket[1] = 0x13
+        shortPacket[2] = 0x01
+        shortPacket[3] = 0x0E
+        shortPacket[4] = 0x20
+        shortPacket[5] = 0x20
+        shortPacket[6] = 0x86.toByte()
+        shortPacket[7] = 0x05
+        shortPacket[8] = 0x00
+
+        val status = AirPodsPacketParser.parse(shortPacket, rssi = -59)
+        assertNotNull(status)
+        status!!
+        assertEquals(AirPodsModel.AIRPODS_PRO_1, status.model)
+        assertEquals(60, status.left.levelPercent)
+        assertEquals(80, status.right.levelPercent)
+        assertEquals(50, status.caseBattery.levelPercent)
     }
 
     @Test

@@ -7,10 +7,12 @@ import com.airbattery.app.model.PodBattery
 
 /**
  * Decodes Apple Continuity Proximity Pairing BLE manufacturer data (company ID 0x004C).
+ * Supports both standalone 27-byte packets and multi-TLV Continuity packets where
+ * another TLV (e.g. Nearby Info 0x10) precedes or follows the 0x07 Proximity Pairing block.
  *
- * Byte layout (27 bytes):
+ * Proximity Pairing TLV layout:
  *  - [0]   : Message type (0x07 = Proximity Pairing)
- *  - [1]   : Remaining payload length (0x19 = 25 bytes)
+ *  - [1]   : Remaining payload length (typically 0x19 = 25 bytes, or shorter variants >= 9)
  *  - [2]   : Prefix / device subtype (typically 0x01)
  *  - [3..4]: Model ID (big-endian uint16, e.g., 0x0E20 = AirPods Pro Gen 1)
  *  - [5]   : Upper nibble bit 1 == 0 means left/right fields are flipped;
@@ -18,13 +20,52 @@ import com.airbattery.app.model.PodBattery
  *  - [6]   : Left & Right battery nibbles (0..10 -> 0..100%, 0x0F -> disconnected)
  *  - [7]   : Upper nibble holds charging flags (L/R/Case); lower nibble is case battery
  *  - [8]   : Lid state flags (bit 3 == 0 -> lid open)
- *  - [9..26]: Color, suffix & encrypted pairing payload
+ *  - [9..] : Color, suffix & encrypted pairing payload
  */
 object AirPodsPacketParser {
     const val APPLE_MANUFACTURER_ID: Int = 0x004C
     const val PROXIMITY_PAIRING_TYPE: Int = 0x07
     const val PROXIMITY_PAIRING_LENGTH: Int = 0x19
     const val EXPECTED_PACKET_LENGTH: Int = 27
+    private const val MIN_SLICE_LENGTH: Int = 9
+
+    /**
+     * Walks Apple Continuity TLV records to extract the Proximity Pairing (0x07) slice.
+     * Falls back to scanning for a consecutive (0x07, 0x19) header if TLV framing is non-standard.
+     */
+    fun extractProximityPairingPayload(manufacturerData: ByteArray): ByteArray? {
+        if (manufacturerData.size < MIN_SLICE_LENGTH) return null
+
+        // 1. Strict TLV walk
+        var offset = 0
+        while (offset + 2 <= manufacturerData.size) {
+            val type = manufacturerData[offset].toInt() and 0xFF
+            val len = manufacturerData[offset + 1].toInt() and 0xFF
+            if (len <= 0) break
+
+            val totalTlvSize = 2 + len
+            if (offset + totalTlvSize > manufacturerData.size) break
+
+            if (type == PROXIMITY_PAIRING_TYPE && totalTlvSize >= MIN_SLICE_LENGTH) {
+                return manufacturerData.copyOfRange(offset, offset + totalTlvSize)
+            }
+            offset += totalTlvSize
+        }
+
+        // 2. Fallback signature scan for (0x07, 0x19) anywhere in the payload
+        for (idx in 0..(manufacturerData.size - MIN_SLICE_LENGTH)) {
+            val type = manufacturerData[idx].toInt() and 0xFF
+            val len = manufacturerData[idx + 1].toInt() and 0xFF
+            if (type == PROXIMITY_PAIRING_TYPE && len == PROXIMITY_PAIRING_LENGTH) {
+                val end = (idx + 2 + len).coerceAtMost(manufacturerData.size)
+                if (end - idx >= MIN_SLICE_LENGTH) {
+                    return manufacturerData.copyOfRange(idx, end)
+                }
+            }
+        }
+
+        return null
+    }
 
     fun parse(
         manufacturerData: ByteArray,
@@ -32,38 +73,33 @@ object AirPodsPacketParser {
         bleAddress: String? = null,
         timestampMs: Long = System.currentTimeMillis()
     ): AirPodsStatus? {
-        if (manufacturerData.size != EXPECTED_PACKET_LENGTH) return null
+        val slice = extractProximityPairingPayload(manufacturerData) ?: return null
+        if (slice.size < MIN_SLICE_LENGTH) return null
 
-        val typeByte = manufacturerData[0].toInt() and 0xFF
-        val lengthByte = manufacturerData[1].toInt() and 0xFF
-        if (typeByte != PROXIMITY_PAIRING_TYPE || lengthByte != PROXIMITY_PAIRING_LENGTH) {
-            return null
-        }
-
-        val rawModelId = ((manufacturerData[3].toInt() and 0xFF) shl 8) or
-            (manufacturerData[4].toInt() and 0xFF)
+        val rawModelId = ((slice[3].toInt() and 0xFF) shl 8) or
+            (slice[4].toInt() and 0xFF)
         val model = AirPodsModel.fromModelId(rawModelId)
 
-        val b5 = manufacturerData[5].toInt() and 0xFF
+        val b5 = slice[5].toInt() and 0xFF
         val isFlipped = ((b5 ushr 4) and 0x02) == 0
         val inEarNibble = b5 and 0x0F
         val inEarLeft = (inEarNibble and (if (isFlipped) 0x08 else 0x02)) != 0
         val inEarRight = (inEarNibble and (if (isFlipped) 0x02 else 0x08)) != 0
 
-        val b6 = manufacturerData[6].toInt() and 0xFF
+        val b6 = slice[6].toInt() and 0xFF
         val upper6 = (b6 ushr 4) and 0x0F
         val lower6 = b6 and 0x0F
         val leftRaw = if (isFlipped) upper6 else lower6
         val rightRaw = if (isFlipped) lower6 else upper6
 
-        val b7 = manufacturerData[7].toInt() and 0xFF
+        val b7 = slice[7].toInt() and 0xFF
         val chargeNibble = (b7 ushr 4) and 0x0F
         val chargeLeft = (chargeNibble and (if (isFlipped) 0x02 else 0x01)) != 0
         val chargeRight = (chargeNibble and (if (isFlipped) 0x01 else 0x02)) != 0
         val chargeCase = (chargeNibble and 0x04) != 0
         val caseRaw = b7 and 0x0F
 
-        val b8 = manufacturerData[8].toInt() and 0xFF
+        val b8 = slice[8].toInt() and 0xFF
         val isLidOpen = (b8 and 0x08) == 0
 
         return AirPodsStatus(

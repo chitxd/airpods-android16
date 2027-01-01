@@ -36,22 +36,24 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --stacktrace
 
       - name: Prepare APK artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.0.1-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AirPodsCompanion-Android16-debug
-          path: AirPodsCompanion-Android16-debug.apk
+          name: AirPodsCompanion-Android16-v1.0.1-debug
+          path: AirPodsCompanion-Android16-v1.0.1-debug.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 AirPodsCompanion-Android16-debug.apk --clobber
+          TAG="v1.0.1"
+          APK="AirPodsCompanion-Android16-v1.0.1-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
           else
-            gh release create v1.0.0 AirPodsCompanion-Android16-debug.apk \
-              --title "AirPods Companion v1.0.0 (Android 16)" \
-              --notes "Bản dựng APK Android 16 (API 36) hỗ trợ AirPods Pro Gen 1 (0x0E20) và các đời AirPods: pin L/R/Hộp sạc, Popup mở nắp kiểu iPhone, Tự dừng/phát khi tháo tai, Widget, Quick Settings Tile, Đọc thông báo, Nghe gọi HFP + nút bóp 2 bên tai, và Tìm AirPods."
+            gh release create "$TAG" "$APK" \
+              --title "AirPods Companion v1.0.1 (Android 16)" \
+              --notes "Bản sửa lỗi nhận diện pin BLE trên Android 16 (HyperOS / Android 12–16): gỡ cờ neverForLocation, hỗ trợ quyền Vị trí chính xác + kiểm tra bật GPS, nâng cấp parser TLV đa gói tin Apple 0x004C, bỏ lọc phần cứng cứng khi quét foreground, thêm fallback getBatteryLevel() và bộ đếm chẩn đoán BLE trực tiếp."
           fi

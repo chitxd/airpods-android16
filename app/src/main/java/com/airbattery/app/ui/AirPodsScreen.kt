@@ -115,6 +115,7 @@ fun AirPodsScreen(
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onRefresh: () -> Unit,
     onSelectDevice: (String?) -> Unit,
     onToggleService: (Boolean) -> Unit,
@@ -195,6 +196,7 @@ fun AirPodsScreen(
                 onRequestPermissions = onRequestBluetoothPermissions,
                 onOpenAppSettings = onOpenAppSettings,
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onOpenLocationSettings = onOpenLocationSettings,
                 onPickDevice = { showDevicePicker = true },
                 onShowPopupPreview = onShowPopupPreview,
                 onClearCache = onClearCache
@@ -263,6 +265,7 @@ private fun BatteryTabContent(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onPickDevice: () -> Unit,
     onShowPopupPreview: () -> Unit,
     onClearCache: () -> Unit
@@ -274,14 +277,20 @@ private fun BatteryTabContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!uiState.hasBluetoothPermissions) {
+        if (!uiState.hasBluetoothPermissions || !uiState.hasLocationPermission) {
             item {
                 PermissionBannerCard(
-                    title = "Cần cấp quyền Thiết bị lân cận",
-                    body = "Android 16 yêu cầu quyền BLUETOOTH_SCAN và BLUETOOTH_CONNECT (không cần vị trí) để phát hiện AirPods và đọc pin BLE.",
+                    title = "Cần cấp quyền Bluetooth & Vị trí chính xác",
+                    body = "Android 16 tự động chặn gói tin BLE của Apple (0x004C) nếu ứng dụng không có quyền Vị trí chính xác. Ứng dụng không gửi vị trí đi đâu, chỉ dùng để đọc % pin AirPods.",
                     onRequest = onRequestPermissions,
                     onOpenSettings = onOpenAppSettings
                 )
+            }
+        }
+
+        if (uiState.hasLocationPermission && !uiState.isLocationEnabled) {
+            item {
+                LocationOffCard(onOpenLocationSettings = onOpenLocationSettings)
             }
         }
 
@@ -323,7 +332,7 @@ private fun BatteryTabContent(
 
         item {
             DiagnosticsCard(
-                status = uiState.activeStatus,
+                uiState = uiState,
                 expanded = showDiagnostics,
                 onToggleExpanded = onToggleDiagnostics,
                 onClearCache = onClearCache
@@ -991,6 +1000,43 @@ private fun PermissionBannerCard(
 }
 
 @Composable
+private fun LocationOffCard(onOpenLocationSettings: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Vị trí (GPS) đang tắt",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Android 16 cần bật Vị trí hệ thống để trả về gói tin BLE pin AirPods.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Button(onClick = onOpenLocationSettings) {
+                Text("Bật Vị trí")
+            }
+        }
+    }
+}
+
+@Composable
 private fun BluetoothOffCard(onOpenBluetoothSettings: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(
@@ -1362,19 +1408,20 @@ private fun FilterAndSensitivityCard(
         Slider(
             value = minRssi.toFloat(),
             onValueChange = { onMinRssiChange(it.roundToInt()) },
-            valueRange = -90f..-45f,
-            steps = 8
+            valueRange = -95f..-45f,
+            steps = 9
         )
     }
 }
 
 @Composable
 private fun DiagnosticsCard(
-    status: AirPodsStatus?,
+    uiState: AirPodsUiState,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onClearCache: () -> Unit
 ) {
+    val status = uiState.activeStatus
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -1405,13 +1452,49 @@ private fun DiagnosticsCard(
                 Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(10.dp))
+                    DiagnosticLine("Tổng gói BLE nhận được", "${uiState.totalBlePacketsSeen}")
+                    DiagnosticLine("Gói Apple 0x004C", "${uiState.appleBlePacketsSeen}")
+                    DiagnosticLine("Quyền Vị trí chính xác", if (uiState.hasLocationPermission) "Đã cấp" else "Chưa cấp")
+                    DiagnosticLine("Công tắc Vị trí (GPS)", if (uiState.isLocationEnabled) "Đang bật" else "Đang tắt")
+                    uiState.lastAppleRssi?.let { rssi ->
+                        DiagnosticLine("RSSI gói Apple gần nhất", "$rssi dBm")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     if (status == null) {
                         Text(
-                            text = "Chưa nhận được gói tin Proximity Pairing (27 byte) từ AirPods.",
+                            text = if (uiState.appleBlePacketsSeen > 0) {
+                                "Đã bắt được gói Apple nhưng chưa khớp header Proximity Pairing (0x07). Hãy mở nắp hộp AirPods gần điện thoại hoặc gửi ảnh Raw Hex dưới đây:"
+                            } else {
+                                "Chưa nhận được gói tin Apple 0x004C nào. Hãy kiểm tra quyền Vị trí chính xác, bật GPS và mở nắp hộp AirPods gần điện thoại."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        uiState.lastAppleRawHex?.let { hex ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Gói Apple gần nhất:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = hex.chunked(2).joinToString(" "),
+                                    modifier = Modifier.padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
                     } else {
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(8.dp))
                         val modelHex = "0x" + status.rawModelId.toString(16).uppercase().padStart(4, '0')
                         val timeText = remember(status.timestampMs) {
                             SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(status.timestampMs))
@@ -1425,7 +1508,7 @@ private fun DiagnosticsCard(
                         DiagnosticLine("Cập nhật lúc", timeText)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Raw Hex (27 bytes):",
+                            text = "Raw Hex (Apple 0x004C):",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1442,10 +1525,10 @@ private fun DiagnosticsCard(
                                 fontFamily = FontFamily.Monospace
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = onClearCache) {
-                            Text("Xóa dữ liệu cache")
-                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(onClick = onClearCache) {
+                        Text("Xóa dữ liệu & bộ đếm")
                     }
                 }
             }
