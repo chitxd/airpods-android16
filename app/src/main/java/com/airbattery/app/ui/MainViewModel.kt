@@ -115,4 +115,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAncMode(mode: AapAncMode): Boolean = repository.setAncMode(mode)
 
     fun reconnectAap() = repository.reconnectAap()
+
+    fun setStrict07BleFilter(enabled: Boolean) = repository.setStrict07BleFilter(enabled)
 }

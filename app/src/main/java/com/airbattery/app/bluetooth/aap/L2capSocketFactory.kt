@@ -16,13 +16,8 @@ data class SocketCandidate(
 )
 
 /**
- * Builds an ordered list of BR/EDR L2CAP socket strategies for AirPods AAP (PSM 0x1001),
- * combining proven techniques from LibrePods (kavishdevar/librepods) and CAPod (d4rken-org/capod):
- *  1) LibrePods Secure BluetoothSocket constructor (auth=true, encrypt=true, Apple UUID, incl. A16 QPR3)
- *  2) Secure BluetoothDevice.createL2capSocket(psm)
- *  3) Public BluetoothSocketSettings API (Android 17 / API 37+)
- *  4) Insecure BluetoothDevice.createInsecureL2capSocket(psm) (CAPod)
- *  5) LibrePods Insecure BluetoothSocket constructor (auth=false, encrypt=false, Apple UUID)
+ * Inspects the runtime device's [BluetoothSocket] constructors and [BluetoothDevice] methods
+ * so only REAL, existing L2CAP socket strategies are attempted (no NoSuchMethodException noise).
  */
 @SuppressLint("MissingPermission")
 object L2capSocketFactory {
@@ -39,32 +34,53 @@ object L2capSocketFactory {
         }
 
         val candidates = mutableListOf<SocketCandidate>()
+        val existingCtors = BluetoothSocket::class.java.declaredConstructors.toList()
 
-        // 1. LibrePods secure BluetoothSocket constructors (Android 16 QPR3 + legacy AOSP signatures)
-        val secureSpecs = buildConstructorSpecs(adapter, device, psm, auth = true, encrypt = true)
-        secureSpecs.forEach { (label, args) ->
-            candidates.add(SocketCandidate("LibrePods-Secure[$label]") { invokeConstructor(args) })
+        fun addMatchingCtor(label: String, args: Array<Any>) {
+            val paramTypes = args.map { it::class.javaPrimitiveType ?: it::class.java }.toTypedArray()
+            val matched = existingCtors.firstOrNull { ctor ->
+                ctor.parameterTypes.size == paramTypes.size &&
+                    ctor.parameterTypes.indices.all { i -> ctor.parameterTypes[i] == paramTypes[i] }
+            } ?: return
+            candidates.add(SocketCandidate(label) {
+                try {
+                    matched.isAccessible = true
+                    matched.newInstance(*args) as BluetoothSocket
+                } catch (e: InvocationTargetException) {
+                    throw e.cause ?: IOException("BluetoothSocket ctor failed", e)
+                }
+            })
+        }
+
+        // 1. LibrePods secure BluetoothSocket constructors (only those present on this ROM)
+        buildConstructorSpecs(adapter, device, psm, auth = true, encrypt = true).forEach { (label, args) ->
+            addMatchingCtor("LibrePods-Secure[$label]", args)
         }
 
         // 2. Secure hidden API createL2capSocket(int psm)
-        candidates.add(SocketCandidate("createL2capSocket(0x${psm.toString(16)})") {
-            invokeDeviceMethod(device, "createL2capSocket", psm)
-        })
+        if (hasDeviceMethod("createL2capSocket")) {
+            candidates.add(SocketCandidate("createL2capSocket(0x${psm.toString(16)})") {
+                invokeDeviceMethod(device, "createL2capSocket", psm)
+            })
+        }
 
-        // 3. Public BluetoothSocketSettings API (API 37+)
-        candidates.add(SocketCandidate("BluetoothSocketSettings(Secure)") {
-            createViaPublicSocketSettings(device, psm, auth = true, encrypt = true)
-        })
+        // 3. Public BluetoothSocketSettings API (Android 17 / API 37+ only; throws invalid socketType on API 36)
+        if (Build.VERSION.SDK_INT >= 37) {
+            candidates.add(SocketCandidate("BluetoothSocketSettings(Secure)") {
+                createViaPublicSocketSettings(device, psm, auth = true, encrypt = true)
+            })
+        }
 
         // 4. CAPod insecure hidden API createInsecureL2capSocket(int psm)
-        candidates.add(SocketCandidate("createInsecureL2capSocket(0x${psm.toString(16)})") {
-            invokeDeviceMethod(device, "createInsecureL2capSocket", psm)
-        })
+        if (hasDeviceMethod("createInsecureL2capSocket")) {
+            candidates.add(SocketCandidate("createInsecureL2capSocket(0x${psm.toString(16)})") {
+                invokeDeviceMethod(device, "createInsecureL2capSocket", psm)
+            })
+        }
 
-        // 5. LibrePods insecure BluetoothSocket constructors fallback
-        val insecureSpecs = buildConstructorSpecs(adapter, device, psm, auth = false, encrypt = false)
-        insecureSpecs.forEach { (label, args) ->
-            candidates.add(SocketCandidate("LibrePods-Insecure[$label]") { invokeConstructor(args) })
+        // 5. LibrePods insecure BluetoothSocket constructors (only those present on this ROM)
+        buildConstructorSpecs(adapter, device, psm, auth = false, encrypt = false).forEach { (label, args) ->
+            addMatchingCtor("LibrePods-Insecure[$label]", args)
         }
 
         return candidates
@@ -78,7 +94,6 @@ object L2capSocketFactory {
         encrypt: Boolean
     ): List<Pair<String, Array<Any>>> = buildList {
         if (adapter != null) {
-            // Android 16 QPR3 signature used in LibrePods
             add("A16QPR3" to arrayOf(adapter, device, TYPE_L2CAP, auth, encrypt, psm, APPLE_AAP_UUID))
         }
         add("dev-type-auth-enc-psm-uuid" to arrayOf(device, TYPE_L2CAP, auth, encrypt, psm, APPLE_AAP_UUID))
@@ -87,15 +102,11 @@ object L2capSocketFactory {
         add("type-auth-enc-dev-psm-uuid" to arrayOf(TYPE_L2CAP, auth, encrypt, device, psm, APPLE_AAP_UUID))
     }
 
-    private fun invokeConstructor(params: Array<Any>): BluetoothSocket {
-        val paramTypes = params.map { it::class.javaPrimitiveType ?: it::class.java }.toTypedArray()
-        return try {
-            val constructor = BluetoothSocket::class.java.getDeclaredConstructor(*paramTypes)
-            constructor.isAccessible = true
-            constructor.newInstance(*params) as BluetoothSocket
-        } catch (e: InvocationTargetException) {
-            throw e.cause ?: IOException("BluetoothSocket ctor failed", e)
-        }
+    private fun hasDeviceMethod(name: String): Boolean {
+        return runCatching {
+            BluetoothDevice::class.java.getDeclaredMethod(name, Int::class.javaPrimitiveType)
+            true
+        }.getOrDefault(false)
     }
 
     private fun invokeDeviceMethod(device: BluetoothDevice, name: String, psm: Int): BluetoothSocket {

@@ -64,6 +64,8 @@ class AirPodsRepository(context: Context) {
                     totalBlePacketsSeen = stats.totalPackets,
                     appleBlePacketsSeen = stats.applePackets,
                     proximity07PacketsSeen = stats.proximity07Packets,
+                    nearbyFindMyDetected = stats.nearbyFindMyDetected,
+                    nearbyFindMyRssi = stats.nearbyFindMyRssi,
                     topAppleBleSamples = stats.topAppleSamples,
                     lastAppleRawHex = stats.lastAppleHex,
                     lastAppleRssi = stats.lastAppleRssi
@@ -203,7 +205,14 @@ class AirPodsRepository(context: Context) {
 
     fun startScanning(lowLatency: Boolean) {
         refreshState()
-        bleScanner.start(lowLatency)
+        bleScanner.start(lowLatency, _uiState.value.useStrict07BleFilter)
+    }
+
+    fun setStrict07BleFilter(enabled: Boolean) {
+        _uiState.update { it.copy(useStrict07BleFilter = enabled) }
+        if (bleScanner.isScanning) {
+            bleScanner.start(lowLatency = true, useStrict07Filter = enabled)
+        }
     }
 
     fun stopScanning() {
@@ -286,6 +295,8 @@ class AirPodsRepository(context: Context) {
                 totalBlePacketsSeen = 0,
                 appleBlePacketsSeen = 0,
                 proximity07PacketsSeen = 0,
+                nearbyFindMyDetected = false,
+                nearbyFindMyRssi = null,
                 topAppleBleSamples = emptyList(),
                 lastAppleRawHex = null,
                 lastAppleRssi = null,

@@ -66,7 +66,8 @@ class MainActivity : ComponentActivity() {
                     onMinRssiChange = viewModel::setMinRssi,
                     onClearCache = viewModel::clearCachedStatus,
                     onSetAncMode = viewModel::setAncMode,
-                    onReconnectAap = viewModel::reconnectAap
+                    onReconnectAap = viewModel::reconnectAap,
+                    onStrict07FilterToggle = viewModel::setStrict07BleFilter
                 )
             }
         }

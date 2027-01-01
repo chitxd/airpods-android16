@@ -142,7 +142,8 @@ fun AirPodsScreen(
     onMinRssiChange: (Int) -> Unit,
     onClearCache: () -> Unit,
     onSetAncMode: (AapAncMode) -> Unit,
-    onReconnectAap: () -> Unit
+    onReconnectAap: () -> Unit,
+    onStrict07FilterToggle: (Boolean) -> Unit
 ) {
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showDevicePicker by remember { mutableStateOf(false) }
@@ -208,7 +209,8 @@ fun AirPodsScreen(
                 onShowPopupPreview = onShowPopupPreview,
                 onClearCache = onClearCache,
                 onSetAncMode = onSetAncMode,
-                onReconnectAap = onReconnectAap
+                onReconnectAap = onReconnectAap,
+                onStrict07FilterToggle = onStrict07FilterToggle
             )
 
             AppTab.FEATURES -> FeaturesTabContent(
@@ -279,7 +281,8 @@ private fun BatteryTabContent(
     onShowPopupPreview: () -> Unit,
     onClearCache: () -> Unit,
     onSetAncMode: (AapAncMode) -> Unit,
-    onReconnectAap: () -> Unit
+    onReconnectAap: () -> Unit,
+    onStrict07FilterToggle: (Boolean) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -326,6 +329,12 @@ private fun BatteryTabContent(
             )
         }
 
+        if (uiState.activeStatus == null && uiState.nearbyFindMyDetected) {
+            item {
+                FindMyGuidanceCard(rssi = uiState.nearbyFindMyRssi)
+            }
+        }
+
         if (uiState.aapConnectionState == AapConnectionState.CONNECTED) {
             item {
                 AncControlCard(
@@ -356,7 +365,8 @@ private fun BatteryTabContent(
                 expanded = showDiagnostics,
                 onToggleExpanded = onToggleDiagnostics,
                 onClearCache = onClearCache,
-                onReconnectAap = onReconnectAap
+                onReconnectAap = onReconnectAap,
+                onStrict07FilterToggle = onStrict07FilterToggle
             )
         }
 
@@ -1486,12 +1496,50 @@ private fun AncControlCard(
 }
 
 @Composable
+private fun FindMyGuidanceCard(rssi: Int?) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Đã thấy AirPods Pro đang phát Find My (0x12)" +
+                        (rssi?.let { " • $it dBm" } ?: ""),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Xiaomi HyperOS (Android 16 chưa root) đang chặn kênh L2CAP 0x1001, nên điện thoại chỉ đọc được pin qua gói BLE 0x07. Để AirPods Pro Gen 1 phát gói pin 0x07 ngay:\n" +
+                    "1. Đặt ít nhất 1 tai nghe vào hộp sạc (hộp rỗng không có sóng BT).\n" +
+                    "2. Đóng nắp hộp 2 giây → mở nắp sát điện thoại (hoặc bấm giữ nút sau hộp 1 giây).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+@Composable
 private fun DiagnosticsCard(
     uiState: AirPodsUiState,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onClearCache: () -> Unit,
-    onReconnectAap: () -> Unit
+    onReconnectAap: () -> Unit,
+    onStrict07FilterToggle: (Boolean) -> Unit
 ) {
     val status = uiState.activeStatus
     val clipboard = LocalClipboardManager.current
@@ -1603,9 +1651,31 @@ private fun DiagnosticsCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
+                    DiagnosticLine(
+                        "Pin HFP (getBatteryLevel)",
+                        uiState.hfpFallbackBattery?.let { "$it%" } ?: "Không hỗ trợ (-1)"
+                    )
                     DiagnosticLine("Tổng gói BLE nhận được", "${uiState.totalBlePacketsSeen}")
                     DiagnosticLine("Gói Apple 0x004C", "${uiState.appleBlePacketsSeen}")
                     DiagnosticLine("Gói 0x07 Proximity", "${uiState.proximity07PacketsSeen}")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bộ lọc cứng 0x07 0x19 (OpenPods)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = uiState.useStrict07BleFilter,
+                            onCheckedChange = onStrict07FilterToggle
+                        )
+                    }
                     DiagnosticLine("Quyền Vị trí chính xác", if (uiState.hasLocationPermission) "Đã cấp" else "Chưa cấp")
                     DiagnosticLine("Công tắc Vị trí (GPS)", if (uiState.isLocationEnabled) "Đang bật" else "Đang tắt")
                     uiState.lastAppleRssi?.let { rssi ->
@@ -1660,7 +1730,7 @@ private fun DiagnosticsCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             val report = buildString {
-                                appendLine("=== AirPods Companion Diagnostics (v1.2.0) ===")
+                                appendLine("=== AirPods Companion Diagnostics (v1.2.1) ===")
                                 appendLine("Device: ${uiState.selectedOrConnectedAirPods?.name} (${uiState.selectedOrConnectedAirPods?.address})")
                                 appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}")
                                 appendLine("AAP State=${uiState.aapConnectionState}, Strategy=${uiState.aapStrategy}, Packets=${uiState.aapPacketsReceived}")
@@ -1697,10 +1767,18 @@ private fun DiagnosticLine(label: String, value: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
         Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

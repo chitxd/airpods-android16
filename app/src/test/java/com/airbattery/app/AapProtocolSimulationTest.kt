@@ -10,6 +10,7 @@ import com.airbattery.app.bluetooth.aap.AapSessionSnapshot
 import com.airbattery.app.bluetooth.aap.AapSessionStateReducer
 import com.airbattery.app.bluetooth.aap.AapStreamSession
 import com.airbattery.app.bluetooth.aap.StrategyFallbackRunner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -275,6 +276,21 @@ class AapProtocolSimulationTest {
         assertNull(result.lastError)
         assertTrue(result.summary.contains("Timed out"))
         assertTrue(result.summary.contains("LibrePods-Secure[A16QPR3]: OK"))
+    }
+
+    @Test(expected = CancellationException::class)
+    fun strategyFallback_rethrowsCancellationException() = runBlocking {
+        StrategyFallbackRunner.tryAll(
+            strategies = listOf(
+                "CancelledSocket" to suspend {
+                    throw CancellationException("job cancelled")
+                },
+                "ShouldNotRun" to suspend {
+                    "nope"
+                }
+            )
+        )
+        Unit
     }
 
     private fun readExact(input: PipedInputStream, dest: ByteArray) {

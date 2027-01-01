@@ -10,8 +10,8 @@ import com.airbattery.app.model.ModelFilterMode
  * charging case battery for a short window so closing the lid doesn't immediately blank it out.
  */
 class BeaconSelector(
-    private val staleTimeoutMs: Long = 30_000L,
-    private val caseCacheTimeoutMs: Long = 120_000L
+    private val staleTimeoutMs: Long = 900_000L,
+    private val caseCacheTimeoutMs: Long = 900_000L
 ) {
     private val recentBeacons = LinkedHashMap<String, AirPodsStatus>()
     private var lastKnownCaseBattery: CaseBattery? = null
