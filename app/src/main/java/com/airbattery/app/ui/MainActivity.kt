@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
                     onSetAncMode = viewModel::setAncMode,
                     onReconnectAap = viewModel::reconnectAap,
                     onStrict07FilterToggle = viewModel::setStrict07BleFilter,
+                    onOpenPodsBatchingToggle = viewModel::setOpenPodsBatching,
+                    onOpenXiaomiBluetoothSettings = ::openXiaomiBluetoothSettings,
                     onScreenAwareFastScanToggle = viewModel::setScreenAwareFastScan,
                     onAutoConnectModeChange = viewModel::setAutoConnectMode,
                     onLowBatteryAlertToggle = viewModel::setLowBatteryAlertEnabled,
@@ -148,6 +150,18 @@ class MainActivity : ComponentActivity() {
 
     private fun openBluetoothSettings() {
         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    private fun openXiaomiBluetoothSettings() {
+        val opened = runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", "com.xiaomi.bluetooth", null)
+            )
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!opened) openBluetoothSettings()
     }
 
     private fun openLocationSettings() {

@@ -16,6 +16,8 @@ import androidx.core.content.ContextCompat
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AppleBleSample
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 data class BleScanStats(
     val totalPackets: Int,
@@ -26,16 +28,17 @@ data class BleScanStats(
     val topAppleSamples: List<AppleBleSample>,
     val lastAppleHex: String?,
     val lastAppleRssi: Int?,
-    val bleCadenceMs: Long?
+    val bleCadenceMs: Long?,
+    val lastWorkerError: String? = null
 )
 
 /**
- * BLE scanner matching CAPod BleScanner + OpenPods PodsService best practices:
+ * BLE scanner aligned with CAPod BleScanner (#603 HyperOS fix) + OpenPods PodsService:
  *  - Dispatches all ScanCallback decoding onto a dedicated background thread (zero main-thread jank)
- *  - Captures legacy AND BLE 5.0 extended adverts (setLegacy(false), PHY_LE_ALL_SUPPORTED)
- *  - Checks adapter.isOffloadedFilteringSupported before sending hardware scan filters
- *  - Extracts ALL 0xFF 4C 00 AD structures directly from raw scanRecord.bytes
- *  - Tracks live AirPods BLE packet cadence (ms between valid 0x07 frames)
+ *  - Uses standard legacy 1M BLE scanning (no setLegacy(false)/PHY_LE_ALL_SUPPORTED) so AirPods Pro 1 0x07 frames arrive reliably on Xiaomi HyperOS
+ *  - Uses software filtering (emptyList()) by default to avoid HyperOS hardware filter packet drops
+ *  - Supports optional OpenPods compatibility batching (reportDelay=1ms + periodic flushPendingScanResults)
+ *  - Surfaces any worker exception in diagnostics instead of swallowing it silently
  */
 class AirPodsBleScanner(
     private val context: Context,
@@ -49,10 +52,15 @@ class AirPodsBleScanner(
     private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AirPodsBleWorker").apply { isDaemon = true }
     }
+    private val flushScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "AirPodsBleFlush").apply { isDaemon = true }
+    }
 
     private var activeScanner: BluetoothLeScanner? = null
+    private var flushTask: ScheduledFuture<*>? = null
     private var currentLowLatency: Boolean? = null
     private var currentStrict07: Boolean? = null
+    private var currentOpenPodsBatching: Boolean? = null
 
     private var totalPacketsSeen: Int = 0
     private var applePacketsSeen: Int = 0
@@ -65,6 +73,7 @@ class AirPodsBleScanner(
     private var lastAirPodsPacketElapsedMs: Long = 0L
     private var bleCadenceMs: Long? = null
     private var lastStatsEmitMs: Long = 0L
+    private var lastWorkerError: String? = null
 
     private val recentSamplesByKey = LinkedHashMap<String, Pair<AppleBleSample, Long>>()
 
@@ -76,6 +85,7 @@ class AirPodsBleScanner(
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             workerExecutor.execute {
                 runCatching { handleResult(result) }
+                    .onFailure { recordWorkerError(it) }
             }
         }
 
@@ -84,6 +94,7 @@ class AirPodsBleScanner(
             workerExecutor.execute {
                 for (result in snapshot) {
                     runCatching { handleResult(result) }
+                        .onFailure { recordWorkerError(it) }
                 }
             }
         }
@@ -92,8 +103,16 @@ class AirPodsBleScanner(
             isScanning = false
             currentLowLatency = null
             currentStrict07 = null
+            currentOpenPodsBatching = null
+            cancelFlushTask()
             onScanStateChanged(false, scanErrorMessage(errorCode))
         }
+    }
+
+    private fun recordWorkerError(error: Throwable) {
+        val msg = "${error.javaClass.simpleName}: ${error.message ?: "unknown"}"
+        lastWorkerError = msg
+        pruneAndEmitStats(System.currentTimeMillis())
     }
 
     private fun handleResult(result: ScanResult) {
@@ -210,13 +229,18 @@ class AirPodsBleScanner(
                 topAppleSamples = top3,
                 lastAppleHex = lastAppleHex,
                 lastAppleRssi = lastAppleRssi,
-                bleCadenceMs = bleCadenceMs
+                bleCadenceMs = bleCadenceMs,
+                lastWorkerError = lastWorkerError
             )
         )
     }
 
     @SuppressLint("MissingPermission")
-    fun start(lowLatency: Boolean, useStrict07Filter: Boolean = false): Boolean {
+    fun start(
+        lowLatency: Boolean,
+        useStrict07Filter: Boolean = false,
+        useOpenPodsBatching: Boolean = false
+    ): Boolean {
         if (!hasRequiredScanPermissions()) {
             onScanStateChanged(
                 false,
@@ -239,7 +263,11 @@ class AirPodsBleScanner(
             return false
         }
 
-        if (isScanning && currentLowLatency == lowLatency && currentStrict07 == useStrict07Filter) {
+        if (isScanning &&
+            currentLowLatency == lowLatency &&
+            currentStrict07 == useStrict07Filter &&
+            currentOpenPodsBatching == useOpenPodsBatching
+        ) {
             return true
         }
 
@@ -248,39 +276,28 @@ class AirPodsBleScanner(
         }
 
         val offloadFilteringSupported = runCatching { adapter.isOffloadedFilteringSupported }.getOrDefault(false)
-        val filters = when {
-            !offloadFilteringSupported -> emptyList()
-
-            useStrict07Filter -> {
-                // Exact OpenPods / CAPod 27-byte 0x07 0x19 manufacturer data filter
-                val data = ByteArray(27).apply {
-                    this[0] = AirPodsPacketParser.PROXIMITY_PAIRING_TYPE.toByte()
-                    this[1] = AirPodsPacketParser.PROXIMITY_PAIRING_LENGTH.toByte()
-                }
-                val mask = ByteArray(27).apply {
-                    this[0] = 0xFF.toByte()
-                    this[1] = 0xFF.toByte()
-                }
-                listOf(
-                    ScanFilter.Builder()
-                        .setManufacturerData(AirPodsPacketParser.APPLE_MANUFACTURER_ID, data, mask)
-                        .build()
-                )
+        // CAPod #603 HyperOS fix: always use software filtering (emptyList()) by default so
+        // Xiaomi HyperOS never drops AirPods 0x07 Proximity Pairing packets in hardware filters.
+        val filters = if (useStrict07Filter && offloadFilteringSupported) {
+            val data = ByteArray(27).apply {
+                this[0] = AirPodsPacketParser.PROXIMITY_PAIRING_TYPE.toByte()
+                this[1] = AirPodsPacketParser.PROXIMITY_PAIRING_LENGTH.toByte()
             }
-
-            lowLatency -> emptyList()
-
-            else -> listOf(
+            val mask = ByteArray(27).apply {
+                this[0] = 0xFF.toByte()
+                this[1] = 0xFF.toByte()
+            }
+            listOf(
                 ScanFilter.Builder()
-                    .setManufacturerData(
-                        AirPodsPacketParser.APPLE_MANUFACTURER_ID,
-                        ByteArray(0),
-                        ByteArray(0)
-                    )
+                    .setManufacturerData(AirPodsPacketParser.APPLE_MANUFACTURER_ID, data, mask)
                     .build()
             )
+        } else {
+            emptyList()
         }
 
+        // Standard legacy 1M BLE scan settings (matches CAPod BleScanner & OpenPods PodsService).
+        // Do NOT call setLegacy(false) or PHY_LE_ALL_SUPPORTED — AirPods Pro 1 uses legacy adverts.
         val settings = ScanSettings.Builder()
             .setScanMode(
                 if (lowLatency) ScanSettings.SCAN_MODE_LOW_LATENCY
@@ -289,10 +306,7 @@ class AirPodsBleScanner(
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setLegacy(false)
-            .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
-            // Zero batching delay delivers BLE frames instantaneously.
-            .setReportDelay(0L)
+            .setReportDelay(if (useOpenPodsBatching) 1L else 0L)
             .build()
 
         return try {
@@ -301,25 +315,50 @@ class AirPodsBleScanner(
             isScanning = true
             currentLowLatency = lowLatency
             currentStrict07 = useStrict07Filter
+            currentOpenPodsBatching = useOpenPodsBatching
+            if (useOpenPodsBatching) {
+                startFlushTask(scanner)
+            } else {
+                cancelFlushTask()
+            }
             onScanStateChanged(true, null)
             true
         } catch (_: SecurityException) {
             isScanning = false
             currentLowLatency = null
             currentStrict07 = null
+            currentOpenPodsBatching = null
+            cancelFlushTask()
             onScanStateChanged(false, "Thiếu quyền Bluetooth hoặc Vị trí để quét BLE.")
             false
         } catch (e: IllegalStateException) {
             isScanning = false
             currentLowLatency = null
             currentStrict07 = null
+            currentOpenPodsBatching = null
+            cancelFlushTask()
             onScanStateChanged(false, "Bluetooth chưa sẵn sàng: ${e.message ?: "lỗi không xác định"}")
             false
         }
     }
 
     @SuppressLint("MissingPermission")
+    private fun startFlushTask(scanner: BluetoothLeScanner) {
+        cancelFlushTask()
+        flushTask = flushScheduler.scheduleWithFixedDelay({
+            if (!isScanning || !hasRequiredScanPermissions()) return@scheduleWithFixedDelay
+            runCatching { scanner.flushPendingScanResults(scanCallback) }
+        }, OPENPODS_FLUSH_INTERVAL_MS, OPENPODS_FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun cancelFlushTask() {
+        flushTask?.cancel(false)
+        flushTask = null
+    }
+
+    @SuppressLint("MissingPermission")
     fun stop() {
+        cancelFlushTask()
         val scanner = activeScanner
         if (isScanning && scanner != null) {
             try {
@@ -336,6 +375,7 @@ class AirPodsBleScanner(
         isScanning = false
         currentLowLatency = null
         currentStrict07 = null
+        currentOpenPodsBatching = null
         onScanStateChanged(false, null)
     }
 
@@ -352,12 +392,14 @@ class AirPodsBleScanner(
             lastAirPodsPacketElapsedMs = 0L
             bleCadenceMs = null
             lastStatsEmitMs = 0L
+            lastWorkerError = null
             recentSamplesByKey.clear()
         }
     }
 
     fun close() {
         stop()
+        flushScheduler.shutdown()
         workerExecutor.shutdown()
     }
 
@@ -399,5 +441,6 @@ class AirPodsBleScanner(
         private const val STATS_THROTTLE_MS = 350L
         private const val STRONGEST_APPLE_WINDOW_MS = 15_000L
         private const val SAMPLE_RETENTION_MS = 30_000L
+        private const val OPENPODS_FLUSH_INTERVAL_MS = 500L
     }
 }

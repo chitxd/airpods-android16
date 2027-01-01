@@ -157,6 +157,8 @@ fun AirPodsScreen(
     onSetAncMode: (AapAncMode) -> Unit,
     onReconnectAap: () -> Unit,
     onStrict07FilterToggle: (Boolean) -> Unit,
+    onOpenPodsBatchingToggle: (Boolean) -> Unit,
+    onOpenXiaomiBluetoothSettings: () -> Unit,
     onScreenAwareFastScanToggle: (Boolean) -> Unit,
     onAutoConnectModeChange: (AutoConnectMode) -> Unit,
     onLowBatteryAlertToggle: (Boolean) -> Unit,
@@ -229,6 +231,8 @@ fun AirPodsScreen(
                 onSetAncMode = onSetAncMode,
                 onReconnectAap = onReconnectAap,
                 onStrict07FilterToggle = onStrict07FilterToggle,
+                onOpenPodsBatchingToggle = onOpenPodsBatchingToggle,
+                onOpenXiaomiBluetoothSettings = onOpenXiaomiBluetoothSettings,
                 onAutoTryAapToggle = onAutoTryAapToggle
             )
 
@@ -312,6 +316,8 @@ private fun BatteryTabContent(
     onSetAncMode: (AapAncMode) -> Unit,
     onReconnectAap: () -> Unit,
     onStrict07FilterToggle: (Boolean) -> Unit,
+    onOpenPodsBatchingToggle: (Boolean) -> Unit,
+    onOpenXiaomiBluetoothSettings: () -> Unit,
     onAutoTryAapToggle: (Boolean) -> Unit
 ) {
     LazyColumn(
@@ -364,7 +370,13 @@ private fun BatteryTabContent(
 
         if (uiState.activeStatus == null && uiState.nearbyFindMyDetected) {
             item {
-                FindMyGuidanceCard(rssi = uiState.nearbyFindMyRssi)
+                FindMyGuidanceCard(
+                    rssi = uiState.nearbyFindMyRssi,
+                    useOpenPodsBatching = uiState.useOpenPodsBatching,
+                    isXiaomiBluetoothAddonEnabled = uiState.isXiaomiBluetoothAddonEnabled,
+                    onToggleOpenPodsBatching = { onOpenPodsBatchingToggle(!uiState.useOpenPodsBatching) },
+                    onOpenXiaomiBluetoothSettings = onOpenXiaomiBluetoothSettings
+                )
             }
         }
 
@@ -400,6 +412,7 @@ private fun BatteryTabContent(
                 onClearCache = onClearCache,
                 onReconnectAap = onReconnectAap,
                 onStrict07FilterToggle = onStrict07FilterToggle,
+                onOpenPodsBatchingToggle = onOpenPodsBatchingToggle,
                 onAutoTryAapToggle = onAutoTryAapToggle
             )
         }
@@ -1767,7 +1780,13 @@ private fun AncControlCard(
 }
 
 @Composable
-private fun FindMyGuidanceCard(rssi: Int?) {
+private fun FindMyGuidanceCard(
+    rssi: Int?,
+    useOpenPodsBatching: Boolean,
+    isXiaomiBluetoothAddonEnabled: Boolean,
+    onToggleOpenPodsBatching: () -> Unit,
+    onOpenXiaomiBluetoothSettings: () -> Unit
+) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer
@@ -1793,12 +1812,37 @@ private fun FindMyGuidanceCard(rssi: Int?) {
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Xiaomi HyperOS (Android 16 chưa root) đang chặn kênh L2CAP 0x1001, nên điện thoại chỉ đọc được pin qua gói BLE 0x07. Để AirPods Pro Gen 1 phát gói pin 0x07 ngay:\n" +
-                    "1. Đặt ít nhất 1 tai nghe vào hộp sạc (hộp rỗng không có sóng BT).\n" +
-                    "2. Đóng nắp hộp 2 giây → mở nắp sát điện thoại (hoặc bấm giữ nút sau hộp 1 giây).",
+                text = "Hiện chỉ nhận được gói Find My (0x12), chưa thấy gói pin (0x07). Hãy thử:\n" +
+                    "1. Đặt ít nhất 1 tai nghe vào hộp sạc → đóng nắp 2 giây → mở nắp sát điện thoại (hoặc bấm giữ nút sau hộp 1 giây).\n" +
+                    "2. Bật chế độ quét OpenPods (HyperOS) bên dưới để chống HyperOS nuốt gói BLE.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onToggleOpenPodsBatching,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (useOpenPodsBatching) "Đang bật chế độ OpenPods (nhấn để tắt)"
+                    else "Thử chế độ quét OpenPods (HyperOS)"
+                )
+            }
+            if (isXiaomiBluetoothAddonEnabled) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Phát hiện tiện ích hệ thống com.xiaomi.bluetooth đang bật — theo CAPod #538, tạm TẮT tiện ích này rồi ghép nối lại AirPods có thể mở khóa cả AAP 1% + ANC trên HyperOS không cần root.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenXiaomiBluetoothSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Mở com.xiaomi.bluetooth")
+                }
+            }
         }
     }
 }
@@ -1811,6 +1855,7 @@ private fun DiagnosticsCard(
     onClearCache: () -> Unit,
     onReconnectAap: () -> Unit,
     onStrict07FilterToggle: (Boolean) -> Unit,
+    onOpenPodsBatchingToggle: (Boolean) -> Unit,
     onAutoTryAapToggle: (Boolean) -> Unit
 ) {
     val status = uiState.activeStatus
@@ -1969,6 +2014,35 @@ private fun DiagnosticsCard(
                             onCheckedChange = onStrict07FilterToggle
                         )
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Chế độ gom gói OpenPods (reportDelay=1ms + flush)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = uiState.useOpenPodsBatching,
+                            onCheckedChange = onOpenPodsBatchingToggle
+                        )
+                    }
+                    DiagnosticLine(
+                        "Tiện ích com.xiaomi.bluetooth",
+                        if (uiState.isXiaomiBluetoothAddonEnabled) "Đang bật" else "Đã tắt / Không có"
+                    )
+                    uiState.bleWorkerError?.let { err ->
+                        Text(
+                            text = "Lỗi BLE worker: $err",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     DiagnosticLine("Quyền Vị trí chính xác", if (uiState.hasLocationPermission) "Đã cấp" else "Chưa cấp")
                     DiagnosticLine("Công tắc Vị trí (GPS)", if (uiState.isLocationEnabled) "Đang bật" else "Đang tắt")
                     uiState.lastAppleRssi?.let { rssi ->
@@ -2023,14 +2097,14 @@ private fun DiagnosticsCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             val report = buildString {
-                                appendLine("=== AirPods Companion Diagnostics (v1.3.0) ===")
+                                appendLine("=== AirPods Companion Diagnostics (v1.3.1) ===")
                                 appendLine("Device: ${uiState.selectedOrConnectedAirPods?.name} (${uiState.selectedOrConnectedAirPods?.address})")
-                                appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}")
+                                appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}, XiaomiAddon=${uiState.isXiaomiBluetoothAddonEnabled}")
                                 appendLine("AAP State=${uiState.aapConnectionState}, Strategy=${uiState.aapStrategy}, Packets=${uiState.aapPacketsReceived}")
                                 appendLine("AAP Error=${uiState.aapLastError}")
                                 appendLine("AAP Summary:\n${uiState.aapAttemptSummary}")
                                 appendLine("AAP LastHex=${uiState.aapLastRawHex}")
-                                appendLine("BLE Total=${uiState.totalBlePacketsSeen}, Apple0x004C=${uiState.appleBlePacketsSeen}, Prox0x07=${uiState.proximity07PacketsSeen}, CadenceMs=${uiState.bleCadenceMs}")
+                                appendLine("BLE Total=${uiState.totalBlePacketsSeen}, Apple0x004C=${uiState.appleBlePacketsSeen}, Prox0x07=${uiState.proximity07PacketsSeen}, CadenceMs=${uiState.bleCadenceMs}, OpenPodsBatch=${uiState.useOpenPodsBatching}, WorkerErr=${uiState.bleWorkerError}")
                                 appendLine("LocPerm=${uiState.hasLocationPermission}, LocEnabled=${uiState.isLocationEnabled}")
                                 uiState.topAppleBleSamples.forEachIndexed { idx, s ->
                                     appendLine("Sample#${idx + 1}: type=${s.typeHex} len=${s.length} rssi=${s.rssi} hex=${s.hex}")

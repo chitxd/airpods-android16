@@ -131,6 +131,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStrict07BleFilter(enabled: Boolean) = repository.setStrict07BleFilter(enabled)
 
+    fun setOpenPodsBatching(enabled: Boolean) = repository.setOpenPodsBatching(enabled)
+
     fun setScreenAwareFastScan(enabled: Boolean) {
         repository.updateFeatures { it.copy(screenAwareFastScan = enabled) }
     }

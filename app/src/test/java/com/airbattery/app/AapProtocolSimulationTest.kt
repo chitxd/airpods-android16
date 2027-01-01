@@ -1,5 +1,6 @@
 package com.airbattery.app
 
+import com.airbattery.app.bluetooth.BluetoothClassicMonitor
 import com.airbattery.app.bluetooth.aap.AapAncMode
 import com.airbattery.app.bluetooth.aap.AapConnectionState
 import com.airbattery.app.bluetooth.aap.AapDecodedPacket
@@ -10,7 +11,9 @@ import com.airbattery.app.bluetooth.aap.AapSessionSnapshot
 import com.airbattery.app.bluetooth.aap.AapSessionStateReducer
 import com.airbattery.app.bluetooth.aap.AapStreamSession
 import com.airbattery.app.bluetooth.aap.StrategyFallbackRunner
+import com.airbattery.app.bluetooth.aap.withSocketTimeout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -291,6 +294,51 @@ class AapProtocolSimulationTest {
             )
         )
         Unit
+    }
+
+    @Test
+    fun strategyFallback_advancesPastRealWithTimeoutCancellationException() = runBlocking {
+        val tried = mutableListOf<String>()
+        val result = StrategyFallbackRunner.tryAll(
+            strategies = listOf(
+                "HangingSocket1" to suspend {
+                    tried.add("HangingSocket1")
+                    withSocketTimeout(30L) {
+                        delay(5_000L)
+                        "never"
+                    }
+                },
+                "RawTimeoutSocket2" to suspend {
+                    tried.add("RawTimeoutSocket2")
+                    kotlinx.coroutines.withTimeout(30L) {
+                        delay(5_000L)
+                        "never"
+                    }
+                },
+                "WorkingSocket3" to suspend {
+                    tried.add("WorkingSocket3")
+                    "connected"
+                }
+            )
+        )
+        assertEquals(listOf("HangingSocket1", "RawTimeoutSocket2", "WorkingSocket3"), tried)
+        assertEquals("WorkingSocket3", result.winnerName)
+        assertEquals("connected", result.winner)
+        assertNull(result.lastError)
+    }
+
+    @Test
+    fun parseIphoneAccevBattery_decodesAppleHfpBatteryEvents() {
+        // [count=2, key=1 (battery), val=7 (80%), key=2 (docked), val=0]
+        assertEquals(80, BluetoothClassicMonitor.parseIphoneAccevBattery(arrayOf(2, 1, 7, 2, 0)))
+        // String values from some ROMs
+        assertEquals(100, BluetoothClassicMonitor.parseIphoneAccevBattery(arrayOf("1", "1", "9")))
+        assertEquals(10, BluetoothClassicMonitor.parseIphoneAccevBattery(arrayOf(1, 1, 0)))
+        // No battery key or malformed args
+        assertNull(BluetoothClassicMonitor.parseIphoneAccevBattery(arrayOf(1, 2, 0)))
+        assertNull(BluetoothClassicMonitor.parseIphoneAccevBattery(arrayOf(1, 1, 15)))
+        assertNull(BluetoothClassicMonitor.parseIphoneAccevBattery(emptyArray()))
+        assertNull(BluetoothClassicMonitor.parseIphoneAccevBattery(null))
     }
 
     private fun readExact(input: PipedInputStream, dest: ByteArray) {

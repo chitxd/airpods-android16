@@ -91,7 +91,8 @@ class AirPodsRepository(context: Context) {
                     topAppleBleSamples = stats.topAppleSamples,
                     lastAppleRawHex = stats.lastAppleHex,
                     lastAppleRssi = stats.lastAppleRssi,
-                    bleCadenceMs = stats.bleCadenceMs
+                    bleCadenceMs = stats.bleCadenceMs,
+                    bleWorkerError = stats.lastWorkerError
                 )
             }
         },
@@ -126,6 +127,7 @@ class AirPodsRepository(context: Context) {
             selectedDeviceAddress = prefs.getString(KEY_SELECTED_ADDRESS, null),
             modelFilter = loadModelFilter(),
             minRssi = prefs.getInt(KEY_MIN_RSSI, DEFAULT_MIN_RSSI),
+            useOpenPodsBatching = prefs.getBoolean(KEY_USE_OPENPODS_BATCHING, false),
             features = loadFeatureSettings()
         )
     )
@@ -186,6 +188,7 @@ class AirPodsRepository(context: Context) {
         val prevConnected = currentState.isClassicConnected
         val updated = _uiState.updateAndGetCompat { state ->
             val hfpConnected = classicMonitor.isHfpProfileConnected(targetDevice?.address)
+            val xiaomiAddonEnabled = classicMonitor.isXiaomiBluetoothAddonEnabled()
             state.copy(
                 hasBluetoothPermissions = hasBtPermissions,
                 hasLocationPermission = hasLocationPerm,
@@ -200,6 +203,7 @@ class AirPodsRepository(context: Context) {
                 activeStatus = mergedStatus,
                 hfpFallbackBattery = targetDevice?.hfpBatteryPercent,
                 isHfpCallProfileConnected = hfpConnected,
+                isXiaomiBluetoothAddonEnabled = xiaomiAddonEnabled,
                 isScanning = bleScanner.isScanning
             )
         }
@@ -217,7 +221,7 @@ class AirPodsRepository(context: Context) {
         val state = _uiState.value
         if (!state.isServiceRunning || !state.hasBluetoothPermissions || !state.isBluetoothEnabled) return
         val lowLatency = isInteractive && state.features.screenAwareFastScan
-        bleScanner.start(lowLatency, state.useStrict07BleFilter)
+        bleScanner.start(lowLatency, state.useStrict07BleFilter, state.useOpenPodsBatching)
     }
 
     fun reconnectAap() {
@@ -237,13 +241,30 @@ class AirPodsRepository(context: Context) {
 
     fun startScanning(lowLatency: Boolean) {
         refreshState()
-        bleScanner.start(lowLatency, _uiState.value.useStrict07BleFilter)
+        val state = _uiState.value
+        bleScanner.start(lowLatency, state.useStrict07BleFilter, state.useOpenPodsBatching)
     }
 
     fun setStrict07BleFilter(enabled: Boolean) {
         _uiState.update { it.copy(useStrict07BleFilter = enabled) }
         if (bleScanner.isScanning) {
-            bleScanner.start(lowLatency = true, useStrict07Filter = enabled)
+            bleScanner.start(
+                lowLatency = true,
+                useStrict07Filter = enabled,
+                useOpenPodsBatching = _uiState.value.useOpenPodsBatching
+            )
+        }
+    }
+
+    fun setOpenPodsBatching(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USE_OPENPODS_BATCHING, enabled).apply()
+        _uiState.update { it.copy(useOpenPodsBatching = enabled) }
+        if (bleScanner.isScanning) {
+            bleScanner.start(
+                lowLatency = true,
+                useStrict07Filter = _uiState.value.useStrict07BleFilter,
+                useOpenPodsBatching = enabled
+            )
         }
     }
 
@@ -336,6 +357,7 @@ class AirPodsRepository(context: Context) {
                 lastAppleRawHex = null,
                 lastAppleRssi = null,
                 bleCadenceMs = null,
+                bleWorkerError = null,
                 estimatedMinutesLeft = null,
                 estimatedMinutesRight = null,
                 isEstimateCharging = false,
@@ -685,6 +707,7 @@ class AirPodsRepository(context: Context) {
         private const val KEY_FULL_CHARGE_ALERT = "full_charge_alert"
         private const val KEY_LEFT_DRAIN_RATE = "learned_left_drain_rate"
         private const val KEY_RIGHT_DRAIN_RATE = "learned_right_drain_rate"
+        private const val KEY_USE_OPENPODS_BATCHING = "use_openpods_batching"
         private const val DEFAULT_MIN_RSSI = -85
     }
 }

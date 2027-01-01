@@ -139,6 +139,24 @@ class BluetoothClassicMonitor(
                     }
                     onStateChanged()
                 }
+
+                BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT -> {
+                    val command = intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD)
+                    if (command == "+IPHONEACCEV") {
+                        val args = intent.getSerializableExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS) as? Array<*>
+                        val percent = parseIphoneAccevBattery(args)
+                        val device = IntentCompat.getParcelableExtra(
+                            intent,
+                            BluetoothDevice.EXTRA_DEVICE,
+                            BluetoothDevice::class.java
+                        )
+                        val address = device?.let(::safeAddress)
+                        if (address != null && percent != null) {
+                            hfpBatteryByAddress[address] = percent
+                            onStateChanged()
+                        }
+                    }
+                }
             }
         }
     }
@@ -152,6 +170,8 @@ class BluetoothClassicMonitor(
                 addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
                 addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT)
+                addCategory(BluetoothHeadset.VENDOR_SPECIFIC_HEADSET_EVENT_COMPANY_ID_CATEGORY + ".76")
             }
             ContextCompat.registerReceiver(
                 context,
@@ -387,9 +407,22 @@ class BluetoothClassicMonitor(
         }
     }
 
+    fun isXiaomiBluetoothAddonEnabled(): Boolean {
+        return runCatching {
+            val info = context.packageManager.getApplicationInfo(XIAOMI_BT_ADDON_PACKAGE, 0)
+            info.enabled
+        }.getOrDefault(false)
+    }
+
     private fun readCachedBatteryLevel(device: BluetoothDevice): Int? {
         return try {
-            val method = BluetoothDevice::class.java.getMethod("getBatteryLevel")
+            val method = runCatching {
+                BluetoothDevice::class.java.getMethod("getBatteryLevel")
+            }.getOrElse {
+                BluetoothDevice::class.java.getDeclaredMethod("getBatteryLevel").apply {
+                    isAccessible = true
+                }
+            }
             val value = method.invoke(device) as? Int ?: return null
             if (value in 0..100) value else null
         } catch (_: Exception) {
@@ -419,6 +452,29 @@ class BluetoothClassicMonitor(
     companion object {
         const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
         const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
+        const val XIAOMI_BT_ADDON_PACKAGE = "com.xiaomi.bluetooth"
+
+        /**
+         * Parses Apple HFP AT+IPHONEACCEV vendor-specific event arguments.
+         * Format: [count, key1, val1, key2, val2, ...]; key == 1 is battery level (0..9 => 10..100%).
+         */
+        fun parseIphoneAccevBattery(args: Array<out Any?>?): Int? {
+            if (args == null || args.size < 3) return null
+            val count = (args[0] as? Number)?.toInt() ?: (args[0] as? String)?.toIntOrNull() ?: return null
+            if (count <= 0) return null
+            var i = 1
+            var pairsRead = 0
+            while (pairsRead < count && i + 1 < args.size) {
+                val key = (args[i] as? Number)?.toInt() ?: (args[i] as? String)?.toIntOrNull()
+                val value = (args[i + 1] as? Number)?.toInt() ?: (args[i + 1] as? String)?.toIntOrNull()
+                if (key == 1 && value != null && value in 0..9) {
+                    return ((value + 1) * 10).coerceIn(0, 100)
+                }
+                i += 2
+                pairsRead += 1
+            }
+            return null
+        }
 
         // Known Apple accessory SDP UUIDs broadcast by genuine AirPods
         private val APPLE_AIRPODS_UUID_1: UUID =
