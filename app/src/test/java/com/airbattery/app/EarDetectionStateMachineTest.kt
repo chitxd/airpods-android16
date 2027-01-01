@@ -10,7 +10,7 @@ class EarDetectionStateMachineTest {
 
     @Test
     fun pauseOnOneRemoved_debouncesAndResumesWhenPutBack() {
-        val sm = EarDetectionStateMachine(debounceMs = 1_200L, resumeWindowMs = 60_000L)
+        val sm = EarDetectionStateMachine(defaultDebounceMs = 1_200L, resumeWindowMs = 60_000L)
 
         // Initial wearing both pods
         assertEquals(
@@ -47,7 +47,7 @@ class EarDetectionStateMachineTest {
 
     @Test
     fun pauseOnBothRemoved_ignoresSingleRemoval() {
-        val sm = EarDetectionStateMachine(debounceMs = 1_000L, resumeWindowMs = 60_000L)
+        val sm = EarDetectionStateMachine(defaultDebounceMs = 1_000L, resumeWindowMs = 60_000L)
         sm.onSample(true, true, EarDetectionMode.PAUSE_ON_BOTH_REMOVED, true, false, 0L)
 
         // Removing only one pod must NOT pause
@@ -83,7 +83,7 @@ class EarDetectionStateMachineTest {
 
     @Test
     fun ignoresChangesDuringActiveCallOrOffMode() {
-        val sm = EarDetectionStateMachine(debounceMs = 500L)
+        val sm = EarDetectionStateMachine(defaultDebounceMs = 500L)
         sm.onSample(true, true, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, true, 0L)
         assertEquals(
             EarMediaAction.NONE,
