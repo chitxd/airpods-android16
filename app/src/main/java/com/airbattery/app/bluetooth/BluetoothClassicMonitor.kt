@@ -344,6 +344,49 @@ class BluetoothClassicMonitor(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun nudgeConnection(address: String): NudgeOutcome {
+        if (!hasConnectPermission() || !isBluetoothEnabled()) return NudgeOutcome.REJECTED
+        val device = getBluetoothDevice(address) ?: return NudgeOutcome.REJECTED
+
+        val a2dpResult = invokeHiddenConnect(a2dpProxy, BluetoothA2dp::class.java, device)
+        if (a2dpResult == NudgeOutcome.ACCEPTED) return NudgeOutcome.ACCEPTED
+
+        val hfpResult = invokeHiddenConnect(headsetProxy, BluetoothHeadset::class.java, device)
+        if (hfpResult == NudgeOutcome.ACCEPTED) return NudgeOutcome.ACCEPTED
+
+        return if (a2dpResult == NudgeOutcome.UNAVAILABLE_HIDDEN_API &&
+            hfpResult == NudgeOutcome.UNAVAILABLE_HIDDEN_API
+        ) {
+            NudgeOutcome.UNAVAILABLE_HIDDEN_API
+        } else {
+            NudgeOutcome.REJECTED
+        }
+    }
+
+    private fun invokeHiddenConnect(
+        proxy: Any?,
+        profileClass: Class<*>,
+        device: BluetoothDevice
+    ): NudgeOutcome {
+        if (proxy == null) return NudgeOutcome.REJECTED
+        return try {
+            val method = profileClass.getDeclaredMethod("connect", BluetoothDevice::class.java).apply {
+                isAccessible = true
+            }
+            val accepted = method.invoke(proxy, device) as? Boolean ?: false
+            if (accepted) NudgeOutcome.ACCEPTED else NudgeOutcome.REJECTED
+        } catch (e: SecurityException) {
+            NudgeOutcome.UNAVAILABLE_HIDDEN_API
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            if (e.cause is SecurityException) NudgeOutcome.UNAVAILABLE_HIDDEN_API else NudgeOutcome.REJECTED
+        } catch (_: NoSuchMethodException) {
+            NudgeOutcome.UNAVAILABLE_HIDDEN_API
+        } catch (_: Exception) {
+            NudgeOutcome.REJECTED
+        }
+    }
+
     private fun readCachedBatteryLevel(device: BluetoothDevice): Int? {
         return try {
             val method = BluetoothDevice::class.java.getMethod("getBatteryLevel")

@@ -72,7 +72,12 @@ class MainActivity : ComponentActivity() {
                     onClearCache = viewModel::clearCachedStatus,
                     onSetAncMode = viewModel::setAncMode,
                     onReconnectAap = viewModel::reconnectAap,
-                    onStrict07FilterToggle = viewModel::setStrict07BleFilter
+                    onStrict07FilterToggle = viewModel::setStrict07BleFilter,
+                    onScreenAwareFastScanToggle = viewModel::setScreenAwareFastScan,
+                    onAutoConnectModeChange = viewModel::setAutoConnectMode,
+                    onLowBatteryAlertToggle = viewModel::setLowBatteryAlertEnabled,
+                    onFullChargeAlertToggle = viewModel::setFullChargeAlertEnabled,
+                    onAutoStartOnBootToggle = viewModel::setAutoStartOnBoot
                 )
             }
         }

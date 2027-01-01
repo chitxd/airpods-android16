@@ -19,6 +19,8 @@ import android.widget.TextView
 import com.airbattery.app.model.AirPodsModel
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.CaseBattery
+import com.airbattery.app.model.LidState
+import com.airbattery.app.model.MicSide
 import com.airbattery.app.model.PodBattery
 
 /**
@@ -258,7 +260,16 @@ class PopupOverlayManager(context: Context) {
         subtitleView?.text = buildString {
             append(status.model.displayName)
             append(" • ")
-            append(if (status.isLidOpen) "Nắp đang mở" else "Nắp đã đóng")
+            when (status.lidState) {
+                LidState.OPEN -> append("Nắp đang mở")
+                LidState.CLOSED -> append("Nắp đã đóng")
+                LidState.NOT_IN_CASE -> append("Đang dùng")
+                LidState.UNKNOWN -> append("BLE trực tiếp")
+            }
+            if (status.activeMicSide != MicSide.NONE) {
+                append(" • ")
+                append(status.activeMicSide.label)
+            }
         }
 
         bindBatterySlot(leftValueView, leftBar, status.left.levelPercent, status.left.isCharging)

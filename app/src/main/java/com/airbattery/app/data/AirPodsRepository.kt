@@ -7,7 +7,10 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.airbattery.app.battery.BatteryAlertStateMachine
+import com.airbattery.app.battery.BatteryDrainEstimator
 import com.airbattery.app.bluetooth.AirPodsBleScanner
+import com.airbattery.app.bluetooth.AutoConnectController
 import com.airbattery.app.bluetooth.BeaconSelector
 import com.airbattery.app.bluetooth.BluetoothClassicMonitor
 import com.airbattery.app.bluetooth.aap.AapAncMode
@@ -21,13 +24,16 @@ import com.airbattery.app.finder.RssiDistanceEstimator
 import com.airbattery.app.media.EarDetectionController
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.AutoConnectMode
 import com.airbattery.app.model.CallStateKind
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.FeatureSettings
 import com.airbattery.app.model.FinderChannel
 import com.airbattery.app.model.ModelFilterMode
 import com.airbattery.app.model.RingingSinglePressAction
+import com.airbattery.app.notification.BatteryAlertNotifier
 import com.airbattery.app.notification.SpeechAnnouncer
+import com.airbattery.app.service.BootCompletedReceiver
 import com.airbattery.app.ui.LidPopupTrigger
 import com.airbattery.app.ui.PopupOverlayManager
 import com.airbattery.app.widget.AirPodsBatteryWidgetProvider
@@ -46,6 +52,15 @@ class AirPodsRepository(context: Context) {
     private val rssiEstimator = RssiDistanceEstimator()
     private val finderPlayer = AirPodsFinderPlayer()
     private val speechAnnouncer = SpeechAnnouncer(appContext)
+    private val batteryAlertStateMachine = BatteryAlertStateMachine()
+    private val batteryAlertNotifier = BatteryAlertNotifier(appContext)
+    private val autoConnectController = AutoConnectController()
+    private val batteryDrainEstimator = BatteryDrainEstimator(
+        initialLeftDrainRate = loadOptionalFloat(KEY_LEFT_DRAIN_RATE),
+        initialRightDrainRate = loadOptionalFloat(KEY_RIGHT_DRAIN_RATE)
+    )
+    private var lastPersistedLeftRate: Float? = loadOptionalFloat(KEY_LEFT_DRAIN_RATE)
+    private var lastPersistedRightRate: Float? = loadOptionalFloat(KEY_RIGHT_DRAIN_RATE)
 
     @Volatile
     private var latestAapSnapshot: AapSessionSnapshot? = null
@@ -75,7 +90,8 @@ class AirPodsRepository(context: Context) {
                     nearbyFindMyRssi = stats.nearbyFindMyRssi,
                     topAppleBleSamples = stats.topAppleSamples,
                     lastAppleRawHex = stats.lastAppleHex,
-                    lastAppleRssi = stats.lastAppleRssi
+                    lastAppleRssi = stats.lastAppleRssi,
+                    bleCadenceMs = stats.bleCadenceMs
                 )
             }
         },
@@ -189,12 +205,19 @@ class AirPodsRepository(context: Context) {
         }
 
         if (!prevConnected && updated.isClassicConnected && updated.features.lidPopupEnabled && mergedStatus != null) {
-            if (lidPopupTrigger.shouldShowPopup(mergedStatus.isLidOpen, true, System.currentTimeMillis())) {
+            if (lidPopupTrigger.shouldShowPopup(mergedStatus.lidState, true, System.currentTimeMillis())) {
                 popupOverlayManager.show(mergedStatus, updated.selectedOrConnectedAirPods?.name)
             }
         }
 
         AirPodsBatteryWidgetProvider.updateAll(appContext, updated)
+    }
+
+    fun onScreenInteractiveChanged(isInteractive: Boolean) {
+        val state = _uiState.value
+        if (!state.isServiceRunning || !state.hasBluetoothPermissions || !state.isBluetoothEnabled) return
+        val lowLatency = isInteractive && state.features.screenAwareFastScan
+        bleScanner.start(lowLatency, state.useStrict07BleFilter)
     }
 
     fun reconnectAap() {
@@ -293,6 +316,9 @@ class AirPodsRepository(context: Context) {
         lidPopupTrigger.reset()
         rssiEstimator.reset()
         bleScanner.resetStats()
+        batteryDrainEstimator.reset()
+        batteryAlertStateMachine.reset()
+        autoConnectController.reset()
         latestAapSnapshot = null
         val updated = _uiState.updateAndGetCompat {
             it.copy(
@@ -309,6 +335,11 @@ class AirPodsRepository(context: Context) {
                 topAppleBleSamples = emptyList(),
                 lastAppleRawHex = null,
                 lastAppleRssi = null,
+                bleCadenceMs = null,
+                estimatedMinutesLeft = null,
+                estimatedMinutesRight = null,
+                isEstimateCharging = false,
+                lastAutoConnectNote = null,
                 aapPacketsReceived = 0,
                 aapLastRawHex = null,
                 aapLastError = null,
@@ -467,16 +498,89 @@ class AirPodsRepository(context: Context) {
             nowMs = status.timestampMs
         )
 
+        val estimate = batteryDrainEstimator.update(
+            leftPercent = status.left.levelPercent,
+            leftCharging = status.left.isCharging,
+            rightPercent = status.right.levelPercent,
+            rightCharging = status.right.isCharging,
+            source = status.batterySource,
+            timestampMs = status.timestampMs
+        )
+        persistDrainRatesIfChanged(estimate.learnedLeftDrainRate, estimate.learnedRightDrainRate)
+
+        val alertEvents = batteryAlertStateMachine.onUpdate(
+            leftPercent = status.left.levelPercent,
+            leftCharging = status.left.isCharging,
+            rightPercent = status.right.levelPercent,
+            rightCharging = status.right.isCharging,
+            casePercent = status.caseBattery.levelPercent,
+            caseCharging = status.caseBattery.isCharging,
+            lowBatteryEnabled = updated.features.lowBatteryAlertEnabled,
+            fullChargeEnabled = updated.features.fullChargeAlertEnabled
+        )
         val deviceName = updated.selectedOrConnectedAirPods?.name
-        if (updated.features.lidPopupEnabled) {
-            if (lidPopupTrigger.shouldShowPopup(status.isLidOpen, updated.isClassicConnected, status.timestampMs)) {
+        if (alertEvents.isNotEmpty()) {
+            batteryAlertNotifier.postAll(alertEvents, deviceName)
+        }
+
+        val targetAddress = updated.selectedOrConnectedAirPods?.address
+        val autoConnectDecision = autoConnectController.evaluate(
+            address = targetAddress,
+            mode = updated.features.autoConnectMode,
+            isAlreadyConnected = updated.isClassicConnected,
+            status = status,
+            nowMs = status.timestampMs
+        )
+        var autoConnectNote: String? = updated.lastAutoConnectNote
+        if (autoConnectDecision.shouldNudge && targetAddress != null) {
+            val outcome = classicMonitor.nudgeConnection(targetAddress)
+            autoConnectController.recordAttempt(targetAddress, outcome, status.timestampMs)
+            autoConnectNote = when (outcome) {
+                com.airbattery.app.bluetooth.NudgeOutcome.ACCEPTED -> "Đã gửi lệnh tự kết nối tới AirPods"
+                com.airbattery.app.bluetooth.NudgeOutcome.REJECTED -> "Tự kết nối bị từ chối (thử lại sau 60s)"
+                com.airbattery.app.bluetooth.NudgeOutcome.UNAVAILABLE_HIDDEN_API ->
+                    "ROM Android 16 chặn API tự kết nối Bluetooth ẩn"
+            }
+        }
+
+        val finalState = _uiState.updateAndGetCompat { state ->
+            state.copy(
+                estimatedMinutesLeft = estimate.leftMinutes,
+                estimatedMinutesRight = estimate.rightMinutes,
+                isEstimateCharging = estimate.isCharging,
+                lastAutoConnectNote = autoConnectNote
+            )
+        }
+
+        if (finalState.features.lidPopupEnabled) {
+            if (lidPopupTrigger.shouldShowPopup(status.lidState, finalState.isClassicConnected, status.timestampMs)) {
                 popupOverlayManager.show(status, deviceName)
             } else {
                 popupOverlayManager.updateIfShowing(status, deviceName)
             }
         }
 
-        AirPodsBatteryWidgetProvider.updateAll(appContext, updated)
+        AirPodsBatteryWidgetProvider.updateAll(appContext, finalState)
+    }
+
+    private fun loadOptionalFloat(key: String): Float? {
+        return if (prefs.contains(key)) prefs.getFloat(key, 0f).takeIf { it > 0f } else null
+    }
+
+    private fun persistDrainRatesIfChanged(left: Float?, right: Float?) {
+        val leftChanged = left != null && kotlin.math.abs((lastPersistedLeftRate ?: -1f) - left) > 0.005f
+        val rightChanged = right != null && kotlin.math.abs((lastPersistedRightRate ?: -1f) - right) > 0.005f
+        if (!leftChanged && !rightChanged) return
+        val editor = prefs.edit()
+        if (leftChanged && left != null) {
+            editor.putFloat(KEY_LEFT_DRAIN_RATE, left)
+            lastPersistedLeftRate = left
+        }
+        if (rightChanged && right != null) {
+            editor.putFloat(KEY_RIGHT_DRAIN_RATE, right)
+            lastPersistedRightRate = right
+        }
+        editor.apply()
     }
 
     private fun loadModelFilter(): ModelFilterMode {
@@ -505,6 +609,12 @@ class AirPodsRepository(context: Context) {
             else RingingSinglePressAction.ANSWER_CALL
         }.getOrDefault(RingingSinglePressAction.ANSWER_CALL)
 
+        val autoConnectName = prefs.getString(KEY_AUTO_CONNECT_MODE, null)
+        val autoConnectMode = runCatching {
+            if (autoConnectName != null) AutoConnectMode.valueOf(autoConnectName)
+            else AutoConnectMode.OFF
+        }.getOrDefault(AutoConnectMode.OFF)
+
         return FeatureSettings(
             lidPopupEnabled = prefs.getBoolean(KEY_LID_POPUP, true),
             earDetectionMode = earMode,
@@ -515,7 +625,12 @@ class AirPodsRepository(context: Context) {
             autoRouteCallAudio = prefs.getBoolean(KEY_AUTO_ROUTE_CALL, true),
             stemButtonCallControl = prefs.getBoolean(KEY_STEM_CALL_CONTROL, true),
             ringingSinglePressAction = singleAction,
-            announceCallerEnabled = prefs.getBoolean(KEY_ANNOUNCE_CALLER, true)
+            announceCallerEnabled = prefs.getBoolean(KEY_ANNOUNCE_CALLER, true),
+            screenAwareFastScan = prefs.getBoolean(KEY_SCREEN_AWARE_FAST_SCAN, true),
+            autoConnectMode = autoConnectMode,
+            lowBatteryAlertEnabled = prefs.getBoolean(KEY_LOW_BATTERY_ALERT, true),
+            fullChargeAlertEnabled = prefs.getBoolean(KEY_FULL_CHARGE_ALERT, true),
+            autoStartOnBoot = prefs.getBoolean(BootCompletedReceiver.KEY_AUTO_START_ON_BOOT, false)
         )
     }
 
@@ -531,6 +646,11 @@ class AirPodsRepository(context: Context) {
             .putBoolean(KEY_STEM_CALL_CONTROL, settings.stemButtonCallControl)
             .putString(KEY_RINGING_SINGLE_ACTION, settings.ringingSinglePressAction.name)
             .putBoolean(KEY_ANNOUNCE_CALLER, settings.announceCallerEnabled)
+            .putBoolean(KEY_SCREEN_AWARE_FAST_SCAN, settings.screenAwareFastScan)
+            .putString(KEY_AUTO_CONNECT_MODE, settings.autoConnectMode.name)
+            .putBoolean(KEY_LOW_BATTERY_ALERT, settings.lowBatteryAlertEnabled)
+            .putBoolean(KEY_FULL_CHARGE_ALERT, settings.fullChargeAlertEnabled)
+            .putBoolean(BootCompletedReceiver.KEY_AUTO_START_ON_BOOT, settings.autoStartOnBoot)
             .apply()
     }
 
@@ -559,6 +679,12 @@ class AirPodsRepository(context: Context) {
         private const val KEY_STEM_CALL_CONTROL = "stem_button_call_control"
         private const val KEY_RINGING_SINGLE_ACTION = "ringing_single_press_action"
         private const val KEY_ANNOUNCE_CALLER = "announce_caller_enabled"
+        private const val KEY_SCREEN_AWARE_FAST_SCAN = "screen_aware_fast_scan"
+        private const val KEY_AUTO_CONNECT_MODE = "auto_connect_mode"
+        private const val KEY_LOW_BATTERY_ALERT = "low_battery_alert"
+        private const val KEY_FULL_CHARGE_ALERT = "full_charge_alert"
+        private const val KEY_LEFT_DRAIN_RATE = "learned_left_drain_rate"
+        private const val KEY_RIGHT_DRAIN_RATE = "learned_right_drain_rate"
         private const val DEFAULT_MIN_RSSI = -85
     }
 }

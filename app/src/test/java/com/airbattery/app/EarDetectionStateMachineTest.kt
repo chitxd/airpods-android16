@@ -112,4 +112,26 @@ class EarDetectionStateMachineTest {
             sm.onSample(true, false, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_560L, debounceMs = 350L)
         )
     }
+
+    @Test
+    fun instantDebounceAndManualPlayOverride_workCorrectly() {
+        val sm = EarDetectionStateMachine(defaultDebounceMs = 1_200L)
+        sm.onSample(true, true, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_000L, debounceMs = 150L)
+        sm.onSample(true, false, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_050L, debounceMs = 150L)
+        assertEquals(
+            EarMediaAction.PAUSE,
+            sm.onSample(true, false, EarDetectionMode.PAUSE_ON_ONE_REMOVED, true, false, 1_210L, debounceMs = 150L)
+        )
+
+        // User manually presses Play while 1 bud is still out -> clears pausedByApp so putting bud back doesn't double-play
+        sm.onUserManualPlay()
+        assertEquals(
+            EarMediaAction.NONE,
+            sm.onSample(true, true, EarDetectionMode.PAUSE_ON_ONE_REMOVED, false, false, 2_000L, debounceMs = 150L)
+        )
+        assertEquals(
+            EarMediaAction.NONE,
+            sm.onSample(true, true, EarDetectionMode.PAUSE_ON_ONE_REMOVED, false, false, 2_500L, debounceMs = 150L)
+        )
+    }
 }

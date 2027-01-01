@@ -11,9 +11,11 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AppleBleSample
+import java.util.concurrent.Executors
 
 data class BleScanStats(
     val totalPackets: Int,
@@ -23,16 +25,17 @@ data class BleScanStats(
     val nearbyFindMyRssi: Int?,
     val topAppleSamples: List<AppleBleSample>,
     val lastAppleHex: String?,
-    val lastAppleRssi: Int?
+    val lastAppleRssi: Int?,
+    val bleCadenceMs: Long?
 )
 
 /**
  * BLE scanner matching CAPod BleScanner + OpenPods PodsService best practices:
+ *  - Dispatches all ScanCallback decoding onto a dedicated background thread (zero main-thread jank)
  *  - Captures legacy AND BLE 5.0 extended adverts (setLegacy(false), PHY_LE_ALL_SUPPORTED)
- *  - Uses 500ms offloaded batching + periodic flushPendingScanResults() when supported
+ *  - Checks adapter.isOffloadedFilteringSupported before sending hardware scan filters
  *  - Extracts ALL 0xFF 4C 00 AD structures directly from raw scanRecord.bytes
- *  - Supports toggling between unfiltered foreground scan and strict 27-byte 0x07 0x19 filter
- *  - Detects nearby Apple Find My (0x12 0x19) beacons so UI can guide the user accurately
+ *  - Tracks live AirPods BLE packet cadence (ms between valid 0x07 frames)
  */
 class AirPodsBleScanner(
     private val context: Context,
@@ -42,6 +45,10 @@ class AirPodsBleScanner(
 ) {
     private val bluetoothManager: BluetoothManager? =
         context.getSystemService(BluetoothManager::class.java)
+
+    private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "AirPodsBleWorker").apply { isDaemon = true }
+    }
 
     private var activeScanner: BluetoothLeScanner? = null
     private var currentLowLatency: Boolean? = null
@@ -55,21 +62,29 @@ class AirPodsBleScanner(
     private var lastAppleHex: String? = null
     private var lastAppleRssi: Int? = null
     private var lastAppleTimestampMs: Long = 0L
+    private var lastAirPodsPacketElapsedMs: Long = 0L
+    private var bleCadenceMs: Long? = null
     private var lastStatsEmitMs: Long = 0L
 
     private val recentSamplesByKey = LinkedHashMap<String, Pair<AppleBleSample, Long>>()
 
+    @Volatile
     var isScanning: Boolean = false
         private set
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            handleResult(result)
+            workerExecutor.execute {
+                runCatching { handleResult(result) }
+            }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
-            for (result in results) {
-                handleResult(result)
+            val snapshot = ArrayList(results)
+            workerExecutor.execute {
+                for (result in snapshot) {
+                    runCatching { handleResult(result) }
+                }
             }
         }
 
@@ -140,6 +155,15 @@ class AirPodsBleScanner(
                     timestampMs = now
                 )
                 if (parsed != null) {
+                    val elapsed = SystemClock.elapsedRealtime()
+                    val prevElapsed = lastAirPodsPacketElapsedMs
+                    if (prevElapsed > 0L) {
+                        val delta = elapsed - prevElapsed
+                        if (delta in 10L..60_000L) {
+                            bleCadenceMs = delta
+                        }
+                    }
+                    lastAirPodsPacketElapsedMs = elapsed
                     onPacketParsed(parsed)
                 }
             }
@@ -185,7 +209,8 @@ class AirPodsBleScanner(
                 nearbyFindMyRssi = nearbyFindMyRssi,
                 topAppleSamples = top3,
                 lastAppleHex = lastAppleHex,
-                lastAppleRssi = lastAppleRssi
+                lastAppleRssi = lastAppleRssi,
+                bleCadenceMs = bleCadenceMs
             )
         )
     }
@@ -222,7 +247,10 @@ class AirPodsBleScanner(
             stop()
         }
 
+        val offloadFilteringSupported = runCatching { adapter.isOffloadedFilteringSupported }.getOrDefault(false)
         val filters = when {
+            !offloadFilteringSupported -> emptyList()
+
             useStrict07Filter -> {
                 // Exact OpenPods / CAPod 27-byte 0x07 0x19 manufacturer data filter
                 val data = ByteArray(27).apply {
@@ -312,16 +340,25 @@ class AirPodsBleScanner(
     }
 
     fun resetStats() {
-        totalPacketsSeen = 0
-        applePacketsSeen = 0
-        proximity07PacketsSeen = 0
-        nearbyFindMyRssi = null
-        nearbyFindMyTimestampMs = 0L
-        lastAppleHex = null
-        lastAppleRssi = null
-        lastAppleTimestampMs = 0L
-        lastStatsEmitMs = 0L
-        recentSamplesByKey.clear()
+        workerExecutor.execute {
+            totalPacketsSeen = 0
+            applePacketsSeen = 0
+            proximity07PacketsSeen = 0
+            nearbyFindMyRssi = null
+            nearbyFindMyTimestampMs = 0L
+            lastAppleHex = null
+            lastAppleRssi = null
+            lastAppleTimestampMs = 0L
+            lastAirPodsPacketElapsedMs = 0L
+            bleCadenceMs = null
+            lastStatsEmitMs = 0L
+            recentSamplesByKey.clear()
+        }
+    }
+
+    fun close() {
+        stop()
+        workerExecutor.shutdown()
     }
 
     private fun hasRequiredScanPermissions(): Boolean {

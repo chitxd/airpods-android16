@@ -34,6 +34,26 @@ enum class BatterySource(val badgeLabel: String) {
     HFP_FALLBACK("HFP")
 }
 
+enum class LidState {
+    OPEN,
+    CLOSED,
+    NOT_IN_CASE,
+    UNKNOWN
+}
+
+enum class MicSide(val label: String) {
+    NONE(""),
+    LEFT("Mic trái"),
+    RIGHT("Mic phải")
+}
+
+enum class AutoConnectMode(val label: String) {
+    OFF("Tắt"),
+    WHEN_LID_OPEN("Khi mở nắp"),
+    WHEN_IN_EAR("Khi đeo tai"),
+    WHEN_SEEN("Khi thấy tín hiệu")
+}
+
 data class PodBattery(
     val levelPercent: Int?,
     val isCharging: Boolean,
@@ -58,7 +78,9 @@ data class AirPodsStatus(
     val bleAddress: String?,
     val timestampMs: Long,
     val rawHex: String,
-    val batterySource: BatterySource = BatterySource.BLE_BEACON
+    val batterySource: BatterySource = BatterySource.BLE_BEACON,
+    val lidState: LidState = if (isLidOpen) LidState.OPEN else LidState.CLOSED,
+    val activeMicSide: MicSide = MicSide.NONE
 )
 
 data class PairedBluetoothDevice(
@@ -81,6 +103,7 @@ enum class EarDetectionMode {
 }
 
 enum class EarDetectionSpeed(val debounceMs: Long, val label: String) {
+    INSTANT(150L, "Tức thì (0.15s)"),
     FAST(350L, "Nhanh (0.35s)"),
     BALANCED(700L, "Cân bằng (0.7s)"),
     STABLE(1_200L, "Ổn định (1.2s)")
@@ -113,7 +136,12 @@ data class FeatureSettings(
     val autoRouteCallAudio: Boolean = true,
     val stemButtonCallControl: Boolean = true,
     val ringingSinglePressAction: RingingSinglePressAction = RingingSinglePressAction.ANSWER_CALL,
-    val announceCallerEnabled: Boolean = true
+    val announceCallerEnabled: Boolean = true,
+    val screenAwareFastScan: Boolean = true,
+    val autoConnectMode: AutoConnectMode = AutoConnectMode.OFF,
+    val lowBatteryAlertEnabled: Boolean = true,
+    val fullChargeAlertEnabled: Boolean = true,
+    val autoStartOnBoot: Boolean = false
 )
 
 data class AppleBleSample(
@@ -167,6 +195,11 @@ data class AirPodsUiState(
     val modelFilter: ModelFilterMode = ModelFilterMode.ALL_AIRPODS,
     val minRssi: Int = -85,
     val features: FeatureSettings = FeatureSettings(),
+    val estimatedMinutesLeft: Int? = null,
+    val estimatedMinutesRight: Int? = null,
+    val isEstimateCharging: Boolean = false,
+    val bleCadenceMs: Long? = null,
+    val lastAutoConnectNote: String? = null,
     val errorMessage: String? = null
 ) {
     val selectedOrConnectedAirPods: PairedBluetoothDevice?

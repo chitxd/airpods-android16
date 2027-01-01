@@ -21,9 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
@@ -37,12 +39,14 @@ import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationSearching
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -87,15 +91,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.airbattery.app.battery.BatteryDrainEstimator
 import com.airbattery.app.bluetooth.aap.AapAncMode
 import com.airbattery.app.bluetooth.aap.AapConnectionState
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.AutoConnectMode
 import com.airbattery.app.model.BatterySource
 import com.airbattery.app.model.CallStateKind
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.EarDetectionSpeed
 import com.airbattery.app.model.FinderChannel
+import com.airbattery.app.model.MicSide
 import com.airbattery.app.model.ModelFilterMode
 import com.airbattery.app.model.PairedBluetoothDevice
 import com.airbattery.app.model.RingingSinglePressAction
@@ -149,7 +156,12 @@ fun AirPodsScreen(
     onClearCache: () -> Unit,
     onSetAncMode: (AapAncMode) -> Unit,
     onReconnectAap: () -> Unit,
-    onStrict07FilterToggle: (Boolean) -> Unit
+    onStrict07FilterToggle: (Boolean) -> Unit,
+    onScreenAwareFastScanToggle: (Boolean) -> Unit,
+    onAutoConnectModeChange: (AutoConnectMode) -> Unit,
+    onLowBatteryAlertToggle: (Boolean) -> Unit,
+    onFullChargeAlertToggle: (Boolean) -> Unit,
+    onAutoStartOnBootToggle: (Boolean) -> Unit
 ) {
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showDevicePicker by remember { mutableStateOf(false) }
@@ -237,7 +249,12 @@ fun AirPodsScreen(
                 onEarDetectionSpeedChange = onEarDetectionSpeedChange,
                 onAnnounceNotificationsToggle = onAnnounceNotificationsToggle,
                 onAnnounceOnlyInEarToggle = onAnnounceOnlyInEarToggle,
-                onSpeakTest = onSpeakTest
+                onSpeakTest = onSpeakTest,
+                onScreenAwareFastScanToggle = onScreenAwareFastScanToggle,
+                onAutoConnectModeChange = onAutoConnectModeChange,
+                onLowBatteryAlertToggle = onLowBatteryAlertToggle,
+                onFullChargeAlertToggle = onFullChargeAlertToggle,
+                onAutoStartOnBootToggle = onAutoStartOnBootToggle
             )
 
             AppTab.CALLS -> CallsTabContent(
@@ -338,7 +355,10 @@ private fun BatteryTabContent(
         item {
             BatteryGrid(
                 status = uiState.activeStatus,
-                hfpFallbackBattery = uiState.hfpFallbackBattery
+                hfpFallbackBattery = uiState.hfpFallbackBattery,
+                estimatedMinutesLeft = uiState.estimatedMinutesLeft,
+                estimatedMinutesRight = uiState.estimatedMinutesRight,
+                isEstimateCharging = uiState.isEstimateCharging
             )
         }
 
@@ -406,7 +426,12 @@ private fun FeaturesTabContent(
     onEarDetectionSpeedChange: (EarDetectionSpeed) -> Unit,
     onAnnounceNotificationsToggle: (Boolean) -> Unit,
     onAnnounceOnlyInEarToggle: (Boolean) -> Unit,
-    onSpeakTest: () -> Unit
+    onSpeakTest: () -> Unit,
+    onScreenAwareFastScanToggle: (Boolean) -> Unit,
+    onAutoConnectModeChange: (AutoConnectMode) -> Unit,
+    onLowBatteryAlertToggle: (Boolean) -> Unit,
+    onFullChargeAlertToggle: (Boolean) -> Unit,
+    onAutoStartOnBootToggle: (Boolean) -> Unit
 ) {
     val features = uiState.features
     LazyColumn(
@@ -486,17 +511,26 @@ private fun FeaturesTabContent(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EarDetectionSpeed.entries.forEach { speed ->
-                            FilterChip(
-                                selected = features.earDetectionSpeed == speed,
-                                onClick = { onEarDetectionSpeedChange(speed) },
-                                label = { Text(speed.label) }
-                            )
+                    val speedRows = EarDetectionSpeed.entries.chunked(2)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        speedRows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowItems.forEach { speed ->
+                                    FilterChip(
+                                        selected = features.earDetectionSpeed == speed,
+                                        onClick = { onEarDetectionSpeedChange(speed) },
+                                        label = { Text(speed.label, maxLines = 1) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
-                        text = "Tự động bỏ qua khi đang gọi điện để không làm gián đoạn cuộc gọi.",
+                        text = "Ưu tiên điều khiển trực tiếp qua MediaSession (giảm trễ Play/Pause tối đa khi bật Truy cập thông báo). Tự bỏ qua khi đang gọi điện.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -617,6 +651,75 @@ private fun FeaturesTabContent(
             }
         }
 
+        // 2c. CAPod AutoConnect Smart Nudge
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.BluetoothConnected,
+                title = "Tự động kết nối (CAPod AutoConnect)",
+                subtitle = "Thử gửi lệnh kết nối A2DP/HFP khi thấy tín hiệu BLE của AirPods (có giữ yên 30s khi bạn chuyển sang máy khác)."
+            ) {
+                val modeRows = AutoConnectMode.entries.chunked(2)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    modeRows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { mode ->
+                                FilterChip(
+                                    selected = features.autoConnectMode == mode,
+                                    onClick = { onAutoConnectModeChange(mode) },
+                                    label = { Text(mode.label, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+                uiState.lastAutoConnectNote?.let { note ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // 2d. Smart Battery Alerts (CAPod)
+        item {
+            FeatureCard(
+                icon = Icons.Rounded.BatteryAlert,
+                title = "Cảnh báo pin thông minh",
+                subtitle = "Nhắc nhở một lần (không spam) khi tai nghe hoặc hộp sạc sắp hết pin hoặc vừa sạc đầy."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Cảnh báo pin yếu (≤ 20%)", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = features.lowBatteryAlertEnabled,
+                        onCheckedChange = onLowBatteryAlertToggle
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Thông báo khi sạc đầy (100%)", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = features.fullChargeAlertEnabled,
+                        onCheckedChange = onFullChargeAlertToggle
+                    )
+                }
+            }
+        }
+
         // 4. Background Notification Monitor
         item {
             FeatureCard(
@@ -638,6 +741,38 @@ private fun FeaturesTabContent(
                         checked = uiState.isServiceRunning,
                         enabled = uiState.hasBluetoothPermissions,
                         onCheckedChange = onToggleService
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Quét siêu nhanh khi màn hình bật",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = features.screenAwareFastScan,
+                        onCheckedChange = onScreenAwareFastScanToggle
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Tự chạy nền khi khởi động lại máy",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = features.autoStartOnBoot,
+                        onCheckedChange = onAutoStartOnBootToggle
                     )
                 }
                 if (uiState.hasBluetoothPermissions && !uiState.hasNotificationPermission) {
@@ -1338,7 +1473,10 @@ private fun StatusPill(text: String, active: Boolean) {
 @Composable
 private fun BatteryGrid(
     status: AirPodsStatus?,
-    hfpFallbackBattery: Int?
+    hfpFallbackBattery: Int?,
+    estimatedMinutesLeft: Int? = null,
+    estimatedMinutesRight: Int? = null,
+    isEstimateCharging: Boolean = false
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -1350,6 +1488,7 @@ private fun BatteryGrid(
                 levelPercent = status?.left?.levelPercent,
                 isCharging = status?.left?.isCharging == true,
                 isInEar = status?.left?.isInEar == true,
+                isActiveMic = status?.activeMicSide == MicSide.LEFT,
                 isCached = false,
                 modifier = Modifier.weight(1f)
             )
@@ -1358,6 +1497,7 @@ private fun BatteryGrid(
                 levelPercent = status?.right?.levelPercent,
                 isCharging = status?.right?.isCharging == true,
                 isInEar = status?.right?.isInEar == true,
+                isActiveMic = status?.activeMicSide == MicSide.RIGHT,
                 isCached = false,
                 modifier = Modifier.weight(1f)
             )
@@ -1366,9 +1506,41 @@ private fun BatteryGrid(
                 levelPercent = status?.caseBattery?.levelPercent,
                 isCharging = status?.caseBattery?.isCharging == true,
                 isInEar = false,
+                isActiveMic = false,
                 isCached = status?.caseBattery?.isCached == true,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        if (status != null && (estimatedMinutesLeft != null || estimatedMinutesRight != null)) {
+            val parts = buildList {
+                estimatedMinutesLeft?.let { add("Trái ${BatteryDrainEstimator.formatVietnameseDuration(it)}") }
+                estimatedMinutesRight?.let { add("Phải ${BatteryDrainEstimator.formatVietnameseDuration(it)}") }
+            }
+            val prefix = if (isEstimateCharging) "Ước tính sạc đầy: " else "Ước tính còn lại: "
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = prefix + parts.joinToString(" • "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
         }
 
         if (status == null && hfpFallbackBattery != null) {
@@ -1405,6 +1577,7 @@ private fun BatteryItemCard(
     levelPercent: Int?,
     isCharging: Boolean,
     isInEar: Boolean,
+    isActiveMic: Boolean,
     isCached: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -1476,6 +1649,10 @@ private fun BatteryItemCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+            }
+            if (isActiveMic) {
+                Spacer(modifier = Modifier.height(3.dp))
+                BadgeRow(icon = Icons.Rounded.Mic, label = "Mic chính", color = MaterialTheme.colorScheme.secondary)
             }
         }
     }
@@ -1771,6 +1948,9 @@ private fun DiagnosticsCard(
                     DiagnosticLine("Tổng gói BLE nhận được", "${uiState.totalBlePacketsSeen}")
                     DiagnosticLine("Gói Apple 0x004C", "${uiState.appleBlePacketsSeen}")
                     DiagnosticLine("Gói 0x07 Proximity", "${uiState.proximity07PacketsSeen}")
+                    uiState.bleCadenceMs?.let { cadence ->
+                        DiagnosticLine("Chu kỳ gói BLE AirPods", "$cadence ms")
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1843,14 +2023,14 @@ private fun DiagnosticsCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             val report = buildString {
-                                appendLine("=== AirPods Companion Diagnostics (v1.2.2) ===")
+                                appendLine("=== AirPods Companion Diagnostics (v1.3.0) ===")
                                 appendLine("Device: ${uiState.selectedOrConnectedAirPods?.name} (${uiState.selectedOrConnectedAirPods?.address})")
                                 appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}")
                                 appendLine("AAP State=${uiState.aapConnectionState}, Strategy=${uiState.aapStrategy}, Packets=${uiState.aapPacketsReceived}")
                                 appendLine("AAP Error=${uiState.aapLastError}")
                                 appendLine("AAP Summary:\n${uiState.aapAttemptSummary}")
                                 appendLine("AAP LastHex=${uiState.aapLastRawHex}")
-                                appendLine("BLE Total=${uiState.totalBlePacketsSeen}, Apple0x004C=${uiState.appleBlePacketsSeen}, Prox0x07=${uiState.proximity07PacketsSeen}")
+                                appendLine("BLE Total=${uiState.totalBlePacketsSeen}, Apple0x004C=${uiState.appleBlePacketsSeen}, Prox0x07=${uiState.proximity07PacketsSeen}, CadenceMs=${uiState.bleCadenceMs}")
                                 appendLine("LocPerm=${uiState.hasLocationPermission}, LocEnabled=${uiState.isLocationEnabled}")
                                 uiState.topAppleBleSamples.forEachIndexed { idx, s ->
                                     appendLine("Sample#${idx + 1}: type=${s.typeHex} len=${s.length} rssi=${s.rssi} hex=${s.hex}")

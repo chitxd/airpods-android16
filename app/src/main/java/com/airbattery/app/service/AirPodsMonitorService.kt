@@ -6,12 +6,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -37,6 +40,16 @@ class AirPodsMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var collectorJob: Job? = null
     private var lastNotificationKey: String? = null
+    private var isScreenReceiverRegistered = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> repository.onScreenInteractiveChanged(true)
+                Intent.ACTION_SCREEN_OFF -> repository.onScreenInteractiveChanged(false)
+            }
+        }
+    }
 
     private val repository: AirPodsRepository
         get() = (application as AirBatteryApplication).repository
@@ -46,6 +59,19 @@ class AirPodsMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        if (!isScreenReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            isScreenReceiverRegistered = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -81,13 +107,21 @@ class AirPodsMonitorService : Service() {
         }
 
         repository.setServiceRunning(true)
-        repository.startScanning(lowLatency = false)
+        val isInteractive = runCatching {
+            getSystemService(PowerManager::class.java)?.isInteractive == true
+        }.getOrDefault(false)
+        val lowLatency = isInteractive && repository.uiState.value.features.screenAwareFastScan
+        repository.startScanning(lowLatency = lowLatency)
         observeRepository()
 
         return START_STICKY
     }
 
     override fun onDestroy() {
+        if (isScreenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            isScreenReceiverRegistered = false
+        }
         collectorJob?.cancel()
         serviceScope.cancel()
         repository.setServiceRunning(false)

@@ -109,6 +109,12 @@ class EarDetectionStateMachine(
         }
     }
 
+    fun onUserManualPlay() {
+        resetPending()
+        pausedByApp = false
+        pausedAtMs = 0L
+    }
+
     fun reset() {
         lastInEarCount = null
         resetPending()

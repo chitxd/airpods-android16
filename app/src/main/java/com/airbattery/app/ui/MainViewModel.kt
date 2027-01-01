@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.airbattery.app.AirBatteryApplication
 import com.airbattery.app.bluetooth.aap.AapAncMode
 import com.airbattery.app.model.AirPodsUiState
+import com.airbattery.app.model.AutoConnectMode
 import com.airbattery.app.model.EarDetectionMode
 import com.airbattery.app.model.EarDetectionSpeed
 import com.airbattery.app.model.FinderChannel
@@ -129,4 +130,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun reconnectAap() = repository.reconnectAap()
 
     fun setStrict07BleFilter(enabled: Boolean) = repository.setStrict07BleFilter(enabled)
+
+    fun setScreenAwareFastScan(enabled: Boolean) {
+        repository.updateFeatures { it.copy(screenAwareFastScan = enabled) }
+    }
+
+    fun setAutoConnectMode(mode: AutoConnectMode) {
+        repository.updateFeatures { it.copy(autoConnectMode = mode) }
+    }
+
+    fun setLowBatteryAlertEnabled(enabled: Boolean) {
+        repository.updateFeatures { it.copy(lowBatteryAlertEnabled = enabled) }
+    }
+
+    fun setFullChargeAlertEnabled(enabled: Boolean) {
+        repository.updateFeatures { it.copy(fullChargeAlertEnabled = enabled) }
+    }
+
+    fun setAutoStartOnBoot(enabled: Boolean) {
+        repository.updateFeatures { it.copy(autoStartOnBoot = enabled) }
+    }
 }

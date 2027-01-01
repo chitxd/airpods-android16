@@ -3,6 +3,8 @@ package com.airbattery.app.bluetooth
 import com.airbattery.app.model.AirPodsModel
 import com.airbattery.app.model.AirPodsStatus
 import com.airbattery.app.model.CaseBattery
+import com.airbattery.app.model.LidState
+import com.airbattery.app.model.MicSide
 import com.airbattery.app.model.PodBattery
 
 /**
@@ -125,16 +127,31 @@ object AirPodsPacketParser {
         }
 
         val b5 = slice[5].toInt() and 0xFF
-        val isFlipped = ((b5 ushr 4) and 0x02) == 0
-        val inEarNibble = b5 and 0x0F
-        val inEarLeft = (inEarNibble and (if (isFlipped) 0x08 else 0x02)) != 0
-        val inEarRight = (inEarNibble and (if (isFlipped) 0x02 else 0x08)) != 0
+        val isThisPodInCase = (b5 and 0x40) != 0
+        val isPrimaryLeft = (b5 and 0x20) != 0
+        val isFlipped = !isPrimaryLeft
+        val isOnePodInCase = (b5 and 0x10) != 0
+        val areBothPodsInCase = (b5 and 0x04) != 0
+
+        // CAPod DualApplePods.kt in-ear XOR fix: when the broadcasting pod is inside the case,
+        // the in-ear bit positions are flipped again relative to primaryPod.
+        val earFlipped = isFlipped xor isThisPodInCase
+        val inEarLeft = (b5 and (if (earFlipped) 0x08 else 0x02)) != 0
+        val inEarRight = (b5 and (if (earFlipped) 0x02 else 0x08)) != 0
 
         val b6 = slice[6].toInt() and 0xFF
         val upper6 = (b6 ushr 4) and 0x0F
         val lower6 = b6 and 0x0F
         val leftRaw = if (isFlipped) upper6 else lower6
         val rightRaw = if (isFlipped) lower6 else upper6
+
+        val isLeftMic = isPrimaryLeft xor isThisPodInCase
+        val activeMicSide = when {
+            leftRaw !in 0..10 && rightRaw !in 0..10 -> MicSide.NONE
+            isLeftMic && leftRaw in 0..10 -> MicSide.LEFT
+            !isLeftMic && rightRaw in 0..10 -> MicSide.RIGHT
+            else -> MicSide.NONE
+        }
 
         val b7 = slice[7].toInt() and 0xFF
         val chargeNibble = (b7 ushr 4) and 0x0F
@@ -144,7 +161,23 @@ object AirPodsPacketParser {
         val caseRaw = b7 and 0x0F
 
         val b8 = slice[8].toInt() and 0xFF
-        val isLidOpen = (b8 and 0x08) == 0
+        val rawLidOpen = (b8 and 0x08) == 0
+
+        // CAPod phantom lid-open fix: bit 4 alone means the out-of-case pod is broadcasting
+        // a stale lid byte; only trust lid byte when broadcasting pod is in case (bit 6) or both are (bit 2).
+        val hasCaseContext = isThisPodInCase || isOnePodInCase || areBothPodsInCase
+        val lidReadingReliable = isThisPodInCase || areBothPodsInCase
+        val lidState = when {
+            !hasCaseContext -> LidState.NOT_IN_CASE
+            !lidReadingReliable -> LidState.UNKNOWN
+            rawLidOpen -> LidState.OPEN
+            else -> LidState.CLOSED
+        }
+        val isLidOpen = when (lidState) {
+            LidState.OPEN -> true
+            LidState.CLOSED, LidState.UNKNOWN -> false
+            LidState.NOT_IN_CASE -> rawLidOpen && caseRaw in 0..10
+        }
 
         return AirPodsStatus(
             model = model,
@@ -169,7 +202,9 @@ object AirPodsPacketParser {
             rssi = rssi,
             bleAddress = bleAddress,
             timestampMs = timestampMs,
-            rawHex = toHexString(manufacturerData)
+            rawHex = toHexString(manufacturerData),
+            lidState = lidState,
+            activeMicSide = activeMicSide
         )
     }
 

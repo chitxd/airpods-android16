@@ -30,14 +30,47 @@ class AirPodsBatteryWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        @Volatile
+        private var lastWidgetKey: String? = null
+
         fun updateAll(context: Context, state: AirPodsUiState) {
+            val key = widgetKey(state)
+            if (key == lastWidgetKey) return
             val manager = AppWidgetManager.getInstance(context) ?: return
             val component = ComponentName(context, AirPodsBatteryWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
+            lastWidgetKey = key
             val views = buildRemoteViews(context, state)
             for (id in ids) {
                 manager.updateAppWidget(id, views)
+            }
+        }
+
+        private fun widgetKey(state: AirPodsUiState): String {
+            val status = state.activeStatus
+            return buildString {
+                append(state.selectedOrConnectedAirPods?.name.orEmpty())
+                append('|')
+                append(state.isClassicConnected)
+                append('|')
+                append(state.hfpFallbackBattery ?: -1)
+                append('|')
+                if (status != null) {
+                    append(status.model.name)
+                    append('|')
+                    append(status.lidState.name)
+                    append('|')
+                    append(status.left.levelPercent ?: -1)
+                    append(if (status.left.isCharging) "C" else "")
+                    append('|')
+                    append(status.right.levelPercent ?: -1)
+                    append(if (status.right.isCharging) "C" else "")
+                    append('|')
+                    append(status.caseBattery.levelPercent ?: -1)
+                    append(if (status.caseBattery.isCharging) "C" else "")
+                    append(if (status.caseBattery.isCached) "~" else "")
+                }
             }
         }
 

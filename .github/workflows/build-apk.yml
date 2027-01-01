@@ -36,24 +36,24 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --stacktrace
 
       - name: Prepare APK artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.2.2-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.3.0-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AirPodsCompanion-Android16-v1.2.2-debug
-          path: AirPodsCompanion-Android16-v1.2.2-debug.apk
+          name: AirPodsCompanion-Android16-v1.3.0-debug
+          path: AirPodsCompanion-Android16-v1.3.0-debug.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.2.2"
-          APK="AirPodsCompanion-Android16-v1.2.2-debug.apk"
+          TAG="v1.3.0"
+          APK="AirPodsCompanion-Android16-v1.3.0-debug.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "AirPods Companion v1.2.2 (Android 16 — Low-Latency Update)" \
-              --notes "Tối ưu độ trễ toàn diện: tắt gom gói BLE (reportDelay=0ms), throttle radar 350ms, tự tắt auto-probe L2CAP nếu HyperOS chặn, tuỳ chọn tốc độ phản hồi tháo tai 0.35s/0.7s/1.2s, giảm cooldown popup xuống 5s, và thêm thẻ tối ưu độ trễ âm thanh & pin nền HyperOS kèm 4 phím tắt hệ thống."
+              --title "AirPods Companion v1.3.0 (CAPod + LibrePods Edition)" \
+              --notes "Tích hợp các tính năng non-root & tối ưu độ trễ tốt nhất từ CAPod và LibrePods: xử lý BLE trên luồng nền riêng (0ms lag UI), MediaSession trực tiếp (tức thì 0.15s) + AudioPlaybackCallback, sửa lỗi báo mở nắp ảo (CAPod LidState) & hiển thị Mic chính (Trái/Phải), ước tính thời lượng pin còn lại / sạc đầy, cảnh báo pin yếu ≤20% & sạc đầy 100%, CAPod AutoConnect (kèm giữ yên 30s), quét thích ứng màn hình bật/tắt, tự chạy nền khi khởi động lại máy, và diff-gating Widget."
           fi
