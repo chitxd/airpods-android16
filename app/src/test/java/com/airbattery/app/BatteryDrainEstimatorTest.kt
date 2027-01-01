@@ -43,8 +43,12 @@ class BatteryDrainEstimatorTest {
 
         assertNotNull(res.learnedLeftDrainRate)
         assertTrue(res.learnedLeftDrainRate!! in 0.35f..0.45f)
-        // At 0.40/hr, 90% remaining is ~135 minutes (much lower than baseline 245)
-        assertTrue(res.leftMinutes!! < 210)
+        // First learned step pulls EMA sharply down from 273 min baseline toward ~135 min (221 min with alpha=0.35)
+        assertTrue(res.leftMinutes!! < 230)
+        // Follow-up sample continues converging smoothly toward true ~135 min remaining
+        val converged = estimator.update(88, false, 88, false, BatterySource.AAP_L2CAP, t0 + 18 * 60_000L)
+        assertTrue(converged.leftMinutes!! < res.leftMinutes!!)
+        assertTrue(converged.leftMinutes!! < 200)
     }
 
     @Test
