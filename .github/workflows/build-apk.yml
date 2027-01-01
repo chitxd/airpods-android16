@@ -36,24 +36,24 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --stacktrace
 
       - name: Prepare APK artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.1.0-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk AirPodsCompanion-Android16-v1.2.0-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AirPodsCompanion-Android16-v1.1.0-debug
-          path: AirPodsCompanion-Android16-v1.1.0-debug.apk
+          name: AirPodsCompanion-Android16-v1.2.0-debug
+          path: AirPodsCompanion-Android16-v1.2.0-debug.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.1.0"
-          APK="AirPodsCompanion-Android16-v1.1.0-debug.apk"
+          TAG="v1.2.0"
+          APK="AirPodsCompanion-Android16-v1.2.0-debug.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "AirPods Companion v1.1.0 (Android 16 — AAP L2CAP 1%)" \
-              --notes "Bổ sung kết nối trực tiếp Apple Accessory Protocol (AAP) qua BR/EDR L2CAP PSM 0x1001 (theo kiến trúc CAPod): đọc pin Tai trái / Tai phải / Hộp sạc chính xác từng 1% mà không cần chờ BLE beacon, cảm biến trong tai thời gian thực, chuyển chế độ Chống ồn (ANC) / Xuyên âm / Tắt trực tiếp trên AirPods Pro Gen 1, và lọc gói BLE Apple mạnh nhất."
+              --title "AirPods Companion v1.2.0 (Android 16 — LibrePods + CAPod Multi-Strategy)" \
+              --notes "Tích hợp chuỗi fallback 5 chiến lược L2CAP từ LibrePods (Secure BluetoothSocket constructor kèm UUID 74ec2172... cho Android 16 QPR3) và CAPod, tách toàn bộ AD structure 0xFF 4C 00 từ raw scanRecord.bytes, bộ đếm gói 0x07 Proximity, Top 3 gói Apple 0x004C và nút Sao chép nhật ký chẩn đoán."
           fi

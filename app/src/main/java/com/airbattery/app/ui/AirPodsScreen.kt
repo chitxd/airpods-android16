@@ -80,6 +80,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1492,6 +1494,9 @@ private fun DiagnosticsCard(
     onReconnectAap: () -> Unit
 ) {
     val status = uiState.activeStatus
+    val clipboard = LocalClipboardManager.current
+    var copiedNotice by remember { mutableStateOf(false) }
+
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -1537,7 +1542,7 @@ private fun DiagnosticsCard(
                             AapConnectionState.DISCONNECTED -> "Chưa kết nối"
                         }
                     )
-                    uiState.aapStrategy?.let { DiagnosticLine("Socket", it) }
+                    uiState.aapStrategy?.let { DiagnosticLine("Socket hiện tại", it) }
                     DiagnosticLine("Gói AAP nhận được", "${uiState.aapPacketsReceived}")
                     uiState.aapLastError?.let { err ->
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1546,6 +1551,27 @@ private fun DiagnosticsCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
+                    }
+                    uiState.aapAttemptSummary?.let { summary ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Kết quả thử các kiểu socket:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = summary,
+                                modifier = Modifier.padding(8.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
                     uiState.aapLastRawHex?.let { hex ->
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1564,7 +1590,7 @@ private fun DiagnosticsCard(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedButton(onClick = onReconnectAap) {
-                        Text("Kết nối lại AAP (0x1001)")
+                        Text("Thử kết nối lại AAP (0x1001)")
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -1579,44 +1605,85 @@ private fun DiagnosticsCard(
                     Spacer(modifier = Modifier.height(4.dp))
                     DiagnosticLine("Tổng gói BLE nhận được", "${uiState.totalBlePacketsSeen}")
                     DiagnosticLine("Gói Apple 0x004C", "${uiState.appleBlePacketsSeen}")
+                    DiagnosticLine("Gói 0x07 Proximity", "${uiState.proximity07PacketsSeen}")
                     DiagnosticLine("Quyền Vị trí chính xác", if (uiState.hasLocationPermission) "Đã cấp" else "Chưa cấp")
                     DiagnosticLine("Công tắc Vị trí (GPS)", if (uiState.isLocationEnabled) "Đang bật" else "Đang tắt")
                     uiState.lastAppleRssi?.let { rssi ->
                         DiagnosticLine("RSSI gói Apple mạnh nhất", "$rssi dBm")
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
 
-                    if (status == null) {
-                        uiState.lastAppleRawHex?.let { hex ->
-                            Text(
-                                text = "Gói Apple mạnh nhất gần đây:",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
+                    if (uiState.topAppleBleSamples.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Top 3 gói Apple 0x004C gần đây:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        uiState.topAppleBleSamples.forEach { sample ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
                             ) {
-                                Text(
-                                    text = hex.chunked(2).joinToString(" "),
-                                    modifier = Modifier.padding(10.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
-                                )
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = "Type ${sample.typeHex} • ${sample.length}B • ${sample.rssi} dBm" +
+                                            if (sample.isProximity07) " [0x07!]" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (sample.isProximity07) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = sample.hex.chunked(2).joinToString(" "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
                             }
                         }
-                    } else {
+                    }
+
+                    if (status != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         DiagnosticLine("Nguồn pin đang hiển thị", status.batterySource.badgeLabel)
                         val timeText = remember(status.timestampMs) {
                             SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(status.timestampMs))
                         }
                         DiagnosticLine("Cập nhật lúc", timeText)
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = onClearCache) {
-                        Text("Xóa dữ liệu & bộ đếm")
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            val report = buildString {
+                                appendLine("=== AirPods Companion Diagnostics (v1.2.0) ===")
+                                appendLine("Device: ${uiState.selectedOrConnectedAirPods?.name} (${uiState.selectedOrConnectedAirPods?.address})")
+                                appendLine("ClassicConnected=${uiState.isClassicConnected}, HFP=${uiState.isHfpCallProfileConnected}, HfpBatt=${uiState.hfpFallbackBattery}")
+                                appendLine("AAP State=${uiState.aapConnectionState}, Strategy=${uiState.aapStrategy}, Packets=${uiState.aapPacketsReceived}")
+                                appendLine("AAP Error=${uiState.aapLastError}")
+                                appendLine("AAP Summary:\n${uiState.aapAttemptSummary}")
+                                appendLine("AAP LastHex=${uiState.aapLastRawHex}")
+                                appendLine("BLE Total=${uiState.totalBlePacketsSeen}, Apple0x004C=${uiState.appleBlePacketsSeen}, Prox0x07=${uiState.proximity07PacketsSeen}")
+                                appendLine("LocPerm=${uiState.hasLocationPermission}, LocEnabled=${uiState.isLocationEnabled}")
+                                uiState.topAppleBleSamples.forEachIndexed { idx, s ->
+                                    appendLine("Sample#${idx + 1}: type=${s.typeHex} len=${s.length} rssi=${s.rssi} hex=${s.hex}")
+                                }
+                            }
+                            clipboard.setText(AnnotatedString(report))
+                            copiedNotice = true
+                        }) {
+                            Text(if (copiedNotice) "Đã sao chép!" else "Sao chép nhật ký")
+                        }
+                        TextButton(onClick = {
+                            copiedNotice = false
+                            onClearCache()
+                        }) {
+                            Text("Xóa bộ đếm")
+                        }
                     }
                 }
             }

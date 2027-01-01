@@ -1,6 +1,7 @@
 package com.airbattery.app.bluetooth.aap
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import kotlinx.coroutines.CompletableDeferred
@@ -15,8 +16,60 @@ import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Manages the background lifecycle of a direct BR/EDR L2CAP AAP connection
- * to the connected AirPods device with cancellable connect timeout and auto-retry.
+ * Pure-Kotlin helper that iterates over ordered connection strategies until one succeeds,
+ * recording a concise per-strategy diagnostic log.
+ */
+object StrategyFallbackRunner {
+    data class AttemptResult<T>(
+        val winnerName: String?,
+        val winner: T?,
+        val summary: String,
+        val lastError: String?
+    )
+
+    suspend fun <T> tryAll(
+        strategies: List<Pair<String, suspend () -> T>>,
+        onAttemptStart: (String) -> Unit = {},
+        onFailureCleanup: (T?) -> Unit = {}
+    ): AttemptResult<T> {
+        val logParts = mutableListOf<String>()
+        var lastErr: String? = null
+
+        for ((name, action) in strategies) {
+            onAttemptStart(name)
+            try {
+                val value = action()
+                logParts.add("$name: OK")
+                return AttemptResult(
+                    winnerName = name,
+                    winner = value,
+                    summary = logParts.joinToString("\n"),
+                    lastError = null
+                )
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                onFailureCleanup(null)
+                val shortMsg = (e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+                    .replace("\n", " ")
+                    .take(80)
+                lastErr = "$name: $shortMsg"
+                logParts.add(lastErr)
+            }
+        }
+
+        return AttemptResult(
+            winnerName = null,
+            winner = null,
+            summary = logParts.joinToString("\n"),
+            lastError = lastErr ?: "Không có chiến lược L2CAP nào khả dụng."
+        )
+    }
+}
+
+/**
+ * Manages a direct BR/EDR L2CAP AAP connection to AirPods using all socket strategies
+ * from LibrePods and CAPod. Remembers the winning strategy for fast reconnects.
  */
 @SuppressLint("MissingPermission")
 class AapL2capClient(
@@ -33,9 +86,12 @@ class AapL2capClient(
     @Volatile
     private var activeSocket: BluetoothSocket? = null
 
+    @Volatile
+    private var preferredStrategyName: String? = null
+
     private var connectionJob: Job? = null
 
-    fun ensureConnected(device: BluetoothDevice?) {
+    fun ensureConnected(adapter: BluetoothAdapter?, device: BluetoothDevice?) {
         if (device == null) {
             disconnect()
             return
@@ -44,16 +100,16 @@ class AapL2capClient(
         if (activeAddress == address && connectionJob?.isActive == true) {
             return
         }
-        startConnectionLoop(device, address)
+        startConnectionLoop(adapter, device, address)
     }
 
-    fun reconnectNow(device: BluetoothDevice?) {
+    fun reconnectNow(adapter: BluetoothAdapter?, device: BluetoothDevice?) {
         if (device == null) {
             disconnect()
             return
         }
         val address = runCatching { device.address }.getOrNull() ?: return
-        startConnectionLoop(device, address)
+        startConnectionLoop(adapter, device, address)
     }
 
     fun setAncMode(mode: AapAncMode): Boolean {
@@ -71,72 +127,101 @@ class AapL2capClient(
         onSnapshot(AapSessionSnapshot(connectionState = AapConnectionState.DISCONNECTED))
     }
 
-    private fun startConnectionLoop(device: BluetoothDevice, address: String) {
+    private fun startConnectionLoop(
+        adapter: BluetoothAdapter?,
+        device: BluetoothDevice,
+        address: String
+    ) {
         connectionJob?.cancel()
         activeSession?.stop()
         closeSocketQuietly(activeSocket)
         activeAddress = address
 
         connectionJob = scope.launch {
-            var attempt = 0
-            while (isActive && attempt < RETRY_DELAYS_MS.size && activeAddress == address) {
-                var strategyUsed: String? = null
-                onSnapshot(
-                    AapSessionSnapshot(
-                        connectionState = AapConnectionState.CONNECTING,
-                        strategy = strategyUsed
+            var cycle = 0
+            while (isActive && cycle < RETRY_DELAYS_MS.size && activeAddress == address) {
+                val baseCandidates = L2capSocketFactory.buildCandidates(adapter, device, AapProtocol.AAP_PSM)
+                val preferred = preferredStrategyName
+                val ordered = if (preferred != null) {
+                    baseCandidates.sortedByDescending { it.name == preferred }
+                } else {
+                    baseCandidates
+                }
+
+                val attemptActions = ordered.map { candidate ->
+                    candidate.name to suspend {
+                        var sock: BluetoothSocket? = null
+                        try {
+                            sock = candidate.create()
+                            activeSocket = sock
+                            connectWithTimeout(sock, PER_STRATEGY_TIMEOUT_MS, address)
+                            sock
+                        } catch (e: Exception) {
+                            closeSocketQuietly(sock)
+                            if (activeSocket === sock) activeSocket = null
+                            throw e
+                        }
+                    }
+                }
+
+                val result = try {
+                    StrategyFallbackRunner.tryAll(
+                        strategies = attemptActions,
+                        onAttemptStart = { name ->
+                            onSnapshot(
+                                AapSessionSnapshot(
+                                    connectionState = AapConnectionState.CONNECTING,
+                                    strategy = name
+                                )
+                            )
+                        }
                     )
-                )
-
-                var sock: BluetoothSocket? = null
-                try {
-                    val created = L2capSocketFactory.createSocket(device, AapProtocol.AAP_PSM)
-                    sock = created.first
-                    strategyUsed = created.second
-                    activeSocket = sock
-
-                    connectWithTimeout(sock, CONNECT_TIMEOUT_MS, address)
-
-                    val session = AapStreamSession(
-                        input = sock.inputStream,
-                        output = sock.outputStream,
-                        strategy = strategyUsed,
-                        onSnapshot = onSnapshot
-                    )
-                    activeSession = session
-                    // Reset retry counter once socket connects cleanly.
-                    attempt = 0
-                    session.runLoop()
                 } catch (e: SecurityException) {
                     onSnapshot(
                         AapSessionSnapshot(
                             connectionState = AapConnectionState.DISCONNECTED,
-                            strategy = strategyUsed,
                             lastError = "Thiếu quyền BLUETOOTH_CONNECT: ${e.message}"
                         )
                     )
                     return@launch
-                } catch (e: Exception) {
-                    val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                }
+
+                val connectedSocket = result.winner
+                val winnerName = result.winnerName
+                if (connectedSocket != null && winnerName != null) {
+                    preferredStrategyName = winnerName
+                    activeSocket = connectedSocket
+                    val session = AapStreamSession(
+                        input = connectedSocket.inputStream,
+                        output = connectedSocket.outputStream,
+                        strategy = winnerName,
+                        onSnapshot = { snap ->
+                            onSnapshot(snap.copy(attemptSummary = result.summary))
+                        }
+                    )
+                    activeSession = session
+                    cycle = 0
+                    try {
+                        session.runLoop()
+                    } finally {
+                        activeSession = null
+                        closeSocketQuietly(connectedSocket)
+                        if (activeSocket === connectedSocket) activeSocket = null
+                    }
+                } else {
                     onSnapshot(
                         AapSessionSnapshot(
                             connectionState = AapConnectionState.DISCONNECTED,
-                            strategy = strategyUsed,
-                            lastError = "L2CAP thất bại (${attempt + 1}/${RETRY_DELAYS_MS.size}): $detail"
+                            strategy = null,
+                            lastError = "Tất cả ${ordered.size} kiểu socket L2CAP đều thất bại (vòng ${cycle + 1}/${RETRY_DELAYS_MS.size}).",
+                            attemptSummary = result.summary
                         )
                     )
-                } finally {
-                    activeSession?.stop()
-                    activeSession = null
-                    closeSocketQuietly(sock)
-                    if (activeSocket === sock) {
-                        activeSocket = null
-                    }
                 }
 
                 if (!isActive || activeAddress != address) break
-                val waitMs = RETRY_DELAYS_MS.getOrElse(attempt) { 10_000L }
-                attempt += 1
+                val waitMs = RETRY_DELAYS_MS.getOrElse(cycle) { 12_000L }
+                cycle += 1
                 delay(waitMs)
             }
         }
@@ -177,7 +262,7 @@ class AapL2capClient(
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 5_000L
-        private val RETRY_DELAYS_MS = longArrayOf(2_000L, 4_000L, 8_000L, 12_000L)
+        private const val PER_STRATEGY_TIMEOUT_MS = 3_500L
+        private val RETRY_DELAYS_MS = longArrayOf(3_000L, 6_000L, 12_000L)
     }
 }

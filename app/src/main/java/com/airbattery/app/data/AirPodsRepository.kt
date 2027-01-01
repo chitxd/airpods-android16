@@ -58,13 +58,15 @@ class AirPodsRepository(context: Context) {
     private val bleScanner = AirPodsBleScanner(
         context = appContext,
         onPacketParsed = ::handleParsedPacket,
-        onRawBleStats = { total, apple, lastHex, lastRssi ->
+        onRawBleStats = { stats ->
             _uiState.update { state ->
                 state.copy(
-                    totalBlePacketsSeen = total,
-                    appleBlePacketsSeen = apple,
-                    lastAppleRawHex = lastHex,
-                    lastAppleRssi = lastRssi
+                    totalBlePacketsSeen = stats.totalPackets,
+                    appleBlePacketsSeen = stats.applePackets,
+                    proximity07PacketsSeen = stats.proximity07Packets,
+                    topAppleBleSamples = stats.topAppleSamples,
+                    lastAppleRawHex = stats.lastAppleHex,
+                    lastAppleRssi = stats.lastAppleRssi
                 )
             }
         },
@@ -144,7 +146,7 @@ class AirPodsRepository(context: Context) {
         // Automatically maintain direct AAP L2CAP socket whenever AirPods are connected via Classic BT.
         if (classicMonitor.hasConnectPermission() && btEnabled && targetDevice?.isConnected == true) {
             val btDevice = classicMonitor.getBluetoothDevice(targetDevice.address)
-            aapClient.ensureConnected(btDevice)
+            aapClient.ensureConnected(classicMonitor.getAdapter(), btDevice)
         } else {
             aapClient.disconnect()
         }
@@ -188,7 +190,7 @@ class AirPodsRepository(context: Context) {
         val target = _uiState.value.selectedOrConnectedAirPods ?: return
         if (!classicMonitor.hasConnectPermission() || !classicMonitor.isBluetoothEnabled()) return
         val btDevice = classicMonitor.getBluetoothDevice(target.address) ?: return
-        aapClient.reconnectNow(btDevice)
+        aapClient.reconnectNow(classicMonitor.getAdapter(), btDevice)
     }
 
     fun setAncMode(mode: AapAncMode): Boolean {
@@ -283,11 +285,14 @@ class AirPodsRepository(context: Context) {
                 proximityLabel = "Chưa có tín hiệu",
                 totalBlePacketsSeen = 0,
                 appleBlePacketsSeen = 0,
+                proximity07PacketsSeen = 0,
+                topAppleBleSamples = emptyList(),
                 lastAppleRawHex = null,
                 lastAppleRssi = null,
                 aapPacketsReceived = 0,
                 aapLastRawHex = null,
                 aapLastError = null,
+                aapAttemptSummary = null,
                 ancMode = null
             )
         }
@@ -386,6 +391,7 @@ class AirPodsRepository(context: Context) {
                 aapConnectionState = snapshot.connectionState,
                 aapStrategy = snapshot.strategy ?: state.aapStrategy,
                 aapLastError = snapshot.lastError,
+                aapAttemptSummary = snapshot.attemptSummary ?: state.aapAttemptSummary,
                 aapPacketsReceived = maxOf(snapshot.packetsReceived, state.aapPacketsReceived),
                 aapLastRawHex = snapshot.lastPacketHex ?: state.aapLastRawHex,
                 ancMode = snapshot.ancMode ?: state.ancMode

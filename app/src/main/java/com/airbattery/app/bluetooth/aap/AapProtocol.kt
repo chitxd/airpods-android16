@@ -58,6 +58,7 @@ data class AapSessionSnapshot(
     val packetsReceived: Int = 0,
     val lastPacketHex: String? = null,
     val lastError: String? = null,
+    val attemptSummary: String? = null,
     val lastUpdatedMs: Long = 0L
 ) {
     val hasAnyBattery: Boolean

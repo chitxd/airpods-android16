@@ -9,6 +9,8 @@ import com.airbattery.app.bluetooth.aap.AapProtocol
 import com.airbattery.app.bluetooth.aap.AapSessionSnapshot
 import com.airbattery.app.bluetooth.aap.AapSessionStateReducer
 import com.airbattery.app.bluetooth.aap.AapStreamSession
+import com.airbattery.app.bluetooth.aap.StrategyFallbackRunner
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +18,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -248,6 +251,30 @@ class AapProtocolSimulationTest {
         assertEquals(55, finalSnap.caseBattery?.levelPercent)
         assertEquals(AapAncMode.TRANSPARENCY, finalSnap.ancMode)
         assertNotNull(finalSnap.lastPacketHex)
+    }
+
+    @Test
+    fun strategyFallback_advancesPastTimeoutToWinningSocket() = runBlocking {
+        val tried = mutableListOf<String>()
+        val result = StrategyFallbackRunner.tryAll(
+            strategies = listOf(
+                "createInsecureL2capSocket" to suspend {
+                    tried.add("createInsecureL2capSocket")
+                    throw IOException("Timed out waiting for 3500 ms")
+                },
+                "LibrePods-Secure[A16QPR3]" to suspend {
+                    tried.add("LibrePods-Secure[A16QPR3]")
+                    "connected-socket"
+                }
+            )
+        )
+
+        assertEquals(listOf("createInsecureL2capSocket", "LibrePods-Secure[A16QPR3]"), tried)
+        assertEquals("LibrePods-Secure[A16QPR3]", result.winnerName)
+        assertEquals("connected-socket", result.winner)
+        assertNull(result.lastError)
+        assertTrue(result.summary.contains("Timed out"))
+        assertTrue(result.summary.contains("LibrePods-Secure[A16QPR3]: OK"))
     }
 
     private fun readExact(input: PipedInputStream, dest: ByteArray) {

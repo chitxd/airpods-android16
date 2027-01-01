@@ -170,8 +170,44 @@ class AirPodsPacketParserTest {
         assertNull(AirPodsPacketParser.parse(buildPacket(type = 0x06), rssi = -50))
         assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x05), rssi = -50))
         assertNull(AirPodsPacketParser.parse(buildPacket(length = 0x20), rssi = -50))
-        // Non-0x01 prefix (e.g. 0x07 identity-address frame) must be rejected
-        assertNull(AirPodsPacketParser.parse(buildPacket(prefix = 0x07), rssi = -50))
+        // Non-0x01 prefix with unknown model (garbage 0x07 identity-address frame) must be rejected
+        assertNull(AirPodsPacketParser.parse(buildPacket(modelId = 0x0000, prefix = 0x07), rssi = -50))
+    }
+
+    @Test
+    fun parseNon01Prefix_withValidKnownModelAndBattery_succeeds() {
+        val status = AirPodsPacketParser.parse(
+            buildPacket(modelId = 0x0E20, prefix = 0x02, byte5 = 0x20, byte6 = 0x86, byte7 = 0x07),
+            rssi = -54
+        )
+        assertNotNull(status)
+        status!!
+        assertEquals(AirPodsModel.AIRPODS_PRO_1, status.model)
+        assertEquals(60, status.left.levelPercent)
+        assertEquals(80, status.right.levelPercent)
+        assertEquals(70, status.caseBattery.levelPercent)
+    }
+
+    @Test
+    fun extractAllAppleManufacturerData_extractsBothAdvAndScanRspBlocks() {
+        // AD1: Nearby Info (0x10 0x03 0xAA 0xBB 0xCC) -> len = 1(adType) + 2(id) + 5(payload) = 8
+        val ad1 = byteArrayOf(0x08, 0xFF.toByte(), 0x4C, 0x00, 0x10, 0x03, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte())
+        // AD2: AirPods Pro Gen 1 Proximity Pairing (27 bytes payload) -> len = 1 + 2 + 27 = 30
+        val pp = buildPacket(modelId = 0x0E20, byte5 = 0x22, byte6 = 0x97, byte7 = 0x46, byte8 = 0x00)
+        val ad2 = byteArrayOf(30, 0xFF.toByte(), 0x4C, 0x00) + pp
+
+        val rawScanRecord = ad1 + ad2
+        val blocks = AirPodsPacketParser.extractAllAppleManufacturerData(rawScanRecord)
+        assertEquals(2, blocks.size)
+        assertEquals(0x10, blocks[0][0].toInt() and 0xFF)
+        assertEquals(0x07, blocks[1][0].toInt() and 0xFF)
+
+        val parsed = AirPodsPacketParser.parse(blocks[1], rssi = -48)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals(70, parsed.left.levelPercent)
+        assertEquals(90, parsed.right.levelPercent)
+        assertEquals(60, parsed.caseBattery.levelPercent)
     }
 
     @Test

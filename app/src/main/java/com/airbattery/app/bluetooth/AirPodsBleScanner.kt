@@ -13,24 +13,26 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.airbattery.app.model.AirPodsStatus
+import com.airbattery.app.model.AppleBleSample
+
+data class BleScanStats(
+    val totalPackets: Int,
+    val applePackets: Int,
+    val proximity07Packets: Int,
+    val topAppleSamples: List<AppleBleSample>,
+    val lastAppleHex: String?,
+    val lastAppleRssi: Int?
+)
 
 /**
  * Aggressive BLE scanner for Apple Continuity Proximity Pairing packets (manufacturer ID 0x004C).
- *
- * - Foreground (lowLatency = true): Uses an empty ScanFilter list and filters in Kotlin so
- *   OEM chipsets (Xiaomi HyperOS / Qualcomm / MediaTek) never silently drop Apple 0x004C beacons.
- * - Background (lowLatency = false): Uses a permissive 0x004C-only manufacturer filter so
- *   Android 16 permits screen-off scanning while still accepting multi-TLV payloads.
+ * Extracts ALL 0xFF 4C 00 AD structures directly from raw scanRecord.bytes so ADV_IND and
+ * SCAN_RSP frames never overwrite each other, and keeps Top-3 Apple samples for diagnostics.
  */
 class AirPodsBleScanner(
     private val context: Context,
     private val onPacketParsed: (AirPodsStatus) -> Unit,
-    private val onRawBleStats: (
-        totalPackets: Int,
-        applePackets: Int,
-        lastAppleHex: String?,
-        lastAppleRssi: Int?
-    ) -> Unit,
+    private val onRawBleStats: (BleScanStats) -> Unit,
     private val onScanStateChanged: (isScanning: Boolean, errorMessage: String?) -> Unit
 ) {
     private val bluetoothManager: BluetoothManager? =
@@ -40,10 +42,13 @@ class AirPodsBleScanner(
     private var currentLowLatency: Boolean? = null
     private var totalPacketsSeen: Int = 0
     private var applePacketsSeen: Int = 0
+    private var proximity07PacketsSeen: Int = 0
     private var lastAppleHex: String? = null
     private var lastAppleRssi: Int? = null
     private var lastAppleTimestampMs: Long = 0L
     private var lastStatsEmitMs: Long = 0L
+
+    private val recentSamplesByKey = LinkedHashMap<String, Pair<AppleBleSample, Long>>()
 
     var isScanning: Boolean = false
         private set
@@ -69,37 +74,97 @@ class AirPodsBleScanner(
     private fun handleResult(result: ScanResult) {
         totalPacketsSeen += 1
         val now = System.currentTimeMillis()
+        val scanRecord = result.scanRecord
 
-        val data = result.scanRecord
-            ?.getManufacturerSpecificData(AirPodsPacketParser.APPLE_MANUFACTURER_ID)
+        val applePayloads = collectApplePayloads(
+            rawBytes = scanRecord?.bytes,
+            apiData = scanRecord?.getManufacturerSpecificData(AirPodsPacketParser.APPLE_MANUFACTURER_ID)
+        )
 
-        if (data != null) {
-            applePacketsSeen += 1
-            val shouldUpdateBestApple = lastAppleHex == null ||
-                (now - lastAppleTimestampMs) > STRONGEST_APPLE_WINDOW_MS ||
-                result.rssi >= (lastAppleRssi ?: Int.MIN_VALUE)
-            if (shouldUpdateBestApple) {
-                lastAppleHex = AirPodsPacketParser.toHexString(data)
-                lastAppleRssi = result.rssi
-                lastAppleTimestampMs = now
-            }
-            onRawBleStats(totalPacketsSeen, applePacketsSeen, lastAppleHex, lastAppleRssi)
-            lastStatsEmitMs = now
-
+        if (applePayloads.isNotEmpty()) {
             val address = runCatching { result.device?.address }.getOrNull()
-            val parsed = AirPodsPacketParser.parse(
-                manufacturerData = data,
-                rssi = result.rssi,
-                bleAddress = address,
-                timestampMs = now
-            )
-            if (parsed != null) {
-                onPacketParsed(parsed)
+            for (data in applePayloads) {
+                applePacketsSeen += 1
+                val hex = AirPodsPacketParser.toHexString(data)
+                val firstType = if (data.isNotEmpty()) data[0].toInt() and 0xFF else -1
+                val typeHex = if (firstType >= 0) {
+                    "0x" + firstType.toString(16).uppercase().padStart(2, '0')
+                } else {
+                    "--"
+                }
+                val isProximity07 = firstType == AirPodsPacketParser.PROXIMITY_PAIRING_TYPE ||
+                    AirPodsPacketParser.extractProximityPairingPayload(data) != null
+
+                if (isProximity07) {
+                    proximity07PacketsSeen += 1
+                }
+
+                val sampleKey = "${address ?: "anon"}|$typeHex|${data.size}"
+                recentSamplesByKey[sampleKey] = AppleBleSample(
+                    typeHex = typeHex,
+                    length = data.size,
+                    rssi = result.rssi,
+                    hex = hex,
+                    isProximity07 = isProximity07
+                ) to now
+
+                val shouldUpdateBestApple = lastAppleHex == null ||
+                    (now - lastAppleTimestampMs) > STRONGEST_APPLE_WINDOW_MS ||
+                    result.rssi >= (lastAppleRssi ?: Int.MIN_VALUE)
+                if (shouldUpdateBestApple) {
+                    lastAppleHex = hex
+                    lastAppleRssi = result.rssi
+                    lastAppleTimestampMs = now
+                }
+
+                val parsed = AirPodsPacketParser.parse(
+                    manufacturerData = data,
+                    rssi = result.rssi,
+                    bleAddress = address,
+                    timestampMs = now
+                )
+                if (parsed != null) {
+                    onPacketParsed(parsed)
+                }
             }
+            pruneAndEmitStats(now)
         } else if (now - lastStatsEmitMs >= STATS_THROTTLE_MS) {
-            lastStatsEmitMs = now
-            onRawBleStats(totalPacketsSeen, applePacketsSeen, lastAppleHex, lastAppleRssi)
+            pruneAndEmitStats(now)
         }
+    }
+
+    private fun collectApplePayloads(rawBytes: ByteArray?, apiData: ByteArray?): List<ByteArray> {
+        val fromRaw = AirPodsPacketParser.extractAllAppleManufacturerData(rawBytes)
+        if (apiData == null || apiData.isEmpty()) return fromRaw
+        val apiHex = AirPodsPacketParser.toHexString(apiData)
+        val alreadyPresent = fromRaw.any { AirPodsPacketParser.toHexString(it) == apiHex }
+        return if (alreadyPresent) fromRaw else fromRaw + listOf(apiData)
+    }
+
+    private fun pruneAndEmitStats(now: Long) {
+        lastStatsEmitMs = now
+        val iter = recentSamplesByKey.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (now - entry.value.second > SAMPLE_RETENTION_MS) {
+                iter.remove()
+            }
+        }
+        val top3 = recentSamplesByKey.values
+            .map { it.first }
+            .sortedWith(compareByDescending<AppleBleSample> { it.isProximity07 }.thenByDescending { it.rssi })
+            .take(3)
+
+        onRawBleStats(
+            BleScanStats(
+                totalPackets = totalPacketsSeen,
+                applePackets = applePacketsSeen,
+                proximity07Packets = proximity07PacketsSeen,
+                topAppleSamples = top3,
+                lastAppleHex = lastAppleHex,
+                lastAppleRssi = lastAppleRssi
+            )
+        )
     }
 
     @SuppressLint("MissingPermission")
@@ -135,10 +200,8 @@ class AirPodsBleScanner(
         }
 
         val filters = if (lowLatency) {
-            // Foreground: unfiltered scan avoids OEM chipset bugs dropping Apple 0x004C packets
             emptyList()
         } else {
-            // Background: permissive Apple company-ID-only filter keeps Android 16 screen-off scan active
             listOf(
                 ScanFilter.Builder()
                     .setManufacturerData(
@@ -204,10 +267,12 @@ class AirPodsBleScanner(
     fun resetStats() {
         totalPacketsSeen = 0
         applePacketsSeen = 0
+        proximity07PacketsSeen = 0
         lastAppleHex = null
         lastAppleRssi = null
         lastAppleTimestampMs = 0L
         lastStatsEmitMs = 0L
+        recentSamplesByKey.clear()
     }
 
     private fun hasRequiredScanPermissions(): Boolean {
@@ -244,5 +309,6 @@ class AirPodsBleScanner(
     companion object {
         private const val STATS_THROTTLE_MS = 1_000L
         private const val STRONGEST_APPLE_WINDOW_MS = 15_000L
+        private const val SAMPLE_RETENTION_MS = 30_000L
     }
 }

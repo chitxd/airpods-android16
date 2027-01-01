@@ -284,6 +284,8 @@ class BluetoothClassicMonitor(
         }
     }
 
+    fun getAdapter(): BluetoothAdapter? = bluetoothAdapter
+
     @SuppressLint("MissingPermission")
     fun getBluetoothDevice(address: String?): BluetoothDevice? {
         if (address.isNullOrBlank() || !hasConnectPermission()) return null

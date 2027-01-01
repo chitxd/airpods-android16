@@ -108,6 +108,14 @@ data class FeatureSettings(
     val announceCallerEnabled: Boolean = true
 )
 
+data class AppleBleSample(
+    val typeHex: String,
+    val length: Int,
+    val rssi: Int,
+    val hex: String,
+    val isProximity07: Boolean
+)
+
 data class AirPodsUiState(
     val hasBluetoothPermissions: Boolean = false,
     val hasLocationPermission: Boolean = false,
@@ -131,11 +139,14 @@ data class AirPodsUiState(
     val proximityLabel: String = "Chưa có tín hiệu",
     val totalBlePacketsSeen: Int = 0,
     val appleBlePacketsSeen: Int = 0,
+    val proximity07PacketsSeen: Int = 0,
+    val topAppleBleSamples: List<AppleBleSample> = emptyList(),
     val lastAppleRawHex: String? = null,
     val lastAppleRssi: Int? = null,
     val aapConnectionState: AapConnectionState = AapConnectionState.DISCONNECTED,
     val aapStrategy: String? = null,
     val aapLastError: String? = null,
+    val aapAttemptSummary: String? = null,
     val aapPacketsReceived: Int = 0,
     val aapLastRawHex: String? = null,
     val ancMode: AapAncMode? = null,

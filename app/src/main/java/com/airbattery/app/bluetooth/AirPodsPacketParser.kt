@@ -30,6 +30,38 @@ object AirPodsPacketParser {
     private const val MIN_SLICE_LENGTH: Int = 9
 
     /**
+     * Walks raw BLE AD structures ([len, adType, ...data]) from ScanRecord.bytes
+     * and extracts EVERY Apple (0x004C, little-endian bytes 0x4C 0x00) Manufacturer
+     * Specific Data block so ADV_IND and SCAN_RSP blocks never overwrite each other.
+     */
+    fun extractAllAppleManufacturerData(rawScanRecordBytes: ByteArray?): List<ByteArray> {
+        if (rawScanRecordBytes == null || rawScanRecordBytes.size < 4) return emptyList()
+        val results = mutableListOf<ByteArray>()
+        var offset = 0
+        while (offset < rawScanRecordBytes.size) {
+            val len = rawScanRecordBytes[offset].toInt() and 0xFF
+            if (len == 0) break
+            val end = offset + 1 + len
+            if (end > rawScanRecordBytes.size) break
+
+            val adType = rawScanRecordBytes[offset + 1].toInt() and 0xFF
+            // AD Type 0xFF = Manufacturer Specific Data; Apple ID little-endian = 0x4C 0x00
+            if (adType == 0xFF && len >= 3) {
+                val idLo = rawScanRecordBytes[offset + 2].toInt() and 0xFF
+                val idHi = rawScanRecordBytes[offset + 3].toInt() and 0xFF
+                if (idLo == 0x4C && idHi == 0x00) {
+                    val payloadStart = offset + 4
+                    if (payloadStart < end) {
+                        results.add(rawScanRecordBytes.copyOfRange(payloadStart, end))
+                    }
+                }
+            }
+            offset = end
+        }
+        return results
+    }
+
+    /**
      * Walks Apple Continuity TLV records to extract the Proximity Pairing (0x07) slice.
      * Falls back to scanning for a consecutive (0x07, 0x19) header if TLV framing is non-standard.
      */
@@ -76,13 +108,21 @@ object AirPodsPacketParser {
         val slice = extractProximityPairingPayload(manufacturerData) ?: return null
         if (slice.size < MIN_SLICE_LENGTH) return null
 
-        // Pods also emit 0x07 frames with non-0x01 prefix (e.g., 0x07 from identity address on connect)
-        // whose bytes are not plaintext battery status (CAPod #603).
-        if ((slice[2].toInt() and 0xFF) != 0x01) return null
-
         val rawModelId = ((slice[3].toInt() and 0xFF) shl 8) or
             (slice[4].toInt() and 0xFF)
         val model = AirPodsModel.fromModelId(rawModelId)
+
+        // Guard against garbage non-0x01 0x07 identity-address frames (CAPod #603),
+        // while still allowing non-0x01 variants if the model ID is recognized and battery nibbles are valid.
+        val prefix = slice[2].toInt() and 0xFF
+        val b6Check = slice[6].toInt() and 0xFF
+        val b7Check = slice[7].toInt() and 0xFF
+        val hasValidBatteryNibble = ((b6Check ushr 4) and 0x0F) in 0..10 ||
+            (b6Check and 0x0F) in 0..10 ||
+            (b7Check and 0x0F) in 0..10
+        if (prefix != 0x01 && (model == AirPodsModel.UNKNOWN || !hasValidBatteryNibble)) {
+            return null
+        }
 
         val b5 = slice[5].toInt() and 0xFF
         val isFlipped = ((b5 ushr 4) and 0x02) == 0
